@@ -55,6 +55,8 @@ RUN pip install --no-cache-dir --no-deps .
 # 3a) 链探针（随镜像出片，供 CronJob fd-trade-chain-probe 在集群内跑）。
 #     正本在 fd-erp/tools/，本副本带出处行；两处内容由 fd-erp 的 check_all 对拍。
 COPY fd-erp-vertical-api/scripts/trade_roundtrip.py /app/scripts/trade_roundtrip.py
+# 3a1) 农业提醒链探针（CronJob fd-agriculture-reminders 在集群内跑）。
+COPY fd-erp-vertical-api/scripts/agriculture_reminders_probe.py /app/scripts/agriculture_reminders_probe.py
 # 3a2) 开张种子（change storefront-multi-tenant-publishing 配套）：在 pod 内直接
 #     `python /app/scripts/seed_storefront.py` 铺店面商品/零售价，不再需要 kubectl cp。
 COPY fd-erp-vertical-api/scripts/seed_storefront.py /app/scripts/seed_storefront.py
