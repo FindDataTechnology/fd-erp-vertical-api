@@ -28,6 +28,7 @@
 | GET | `/shop/{tenant}/products/{product_id}` | 无（公开读面） | 匿名 |
 | GET | `/shop/{tenant}/payment-instructions` | 无（公开读面：买家付款前要读） | 匿名 |
 | GET | `/shop/{tenant}/storefront-profile` | 无（公开读面：店面装修的唯一来源） | 匿名 |
+| GET | `/.well-known/acp.json` | 无（ACP 发现文档，域级） | 匿名 |
 
 ### 匿名理由与声明出处
 
@@ -99,6 +100,23 @@
   同一笔捕获重复确认只落一条事实；捕获未完成（402 `PAYMENT_NOT_CONFIRMED`）
   不登记到账、订单停留待付款（0.12「未到账不倒流」纪律）。
 - **声明出处**：`establish-ai-native-ecommerce-stack` 任务 0.13（本 change）。
+
+## 2.E ACP 交易面（change `acp-checkout-surface`）
+
+外部 AI 买家经 Agentic Commerce Protocol 交易：发现 → 建会话（= 预付单）→ 查会话 →
+complete（seller-backed：只回付款指引，不到账）。
+
+| 方法 | 路径 | 权限 | 身份 |
+|---|---|---|---|
+| POST | `/shop/{tenant}/acp/checkout_sessions` | 无（匿名，同店面下单） | 匿名 |
+| GET | `/shop/{tenant}/acp/checkout_sessions/{session_id}` | 无（凭不透明会话号） | 匿名 |
+| POST | `/shop/{tenant}/acp/checkout_sessions/{session_id}/complete` | 无（seller-backed） | 匿名 |
+| POST | `/shop/{tenant}/acp/mcp` | 无（JSON-RPC：initialize/tools/list/tools/call） | 匿名 |
+
+- 发现文档 `/.well-known/acp.json`：`protocol` + `api_base_url` + `transports=[rest,mcp]` +
+  `capabilities.services=["checkout"]`；不声明 carts/feed/update/cancel（未实现）。
+- 会话 id = 订单号；金额服务端取价；`complete` **不写任何到账事实**，到账仍由商家令牌登记。
+- 只声明并实现三个 MCP 工具；未知工具返回 -32602，未知方法 -32601。
 
 ## 2.D 店面资料与装修（change `merchant-storefront-theming`）
 

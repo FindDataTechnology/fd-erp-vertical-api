@@ -554,3 +554,85 @@ def test_merchant_theme_read_and_write(tmp_path):
 
     profile = client.get(f"/shop/{TENANT}/storefront-profile").json()["data"]["theme"]
     assert profile["source"] == "file" and profile["tokens"]["density"] == "compact"
+
+
+def test_acp_discovery_declares_only_implemented(tmp_path):
+    settings = Settings(tenant_id=TENANT, data_dir=str(tmp_path / "data"))
+    client = TestClient(create_app(settings, cart_store=CartStore()))
+    got = client.get("/.well-known/acp.json", headers={})
+    assert got.status_code == 200
+    data = got.json()
+    assert data["protocol"]["name"] == "acp"
+    assert set(data["transports"]) == {"rest", "mcp"}
+    assert data["capabilities"]["services"] == ["checkout"]
+    assert "carts" not in data["capabilities"]["services"]
+    assert data["api_base_url"].endswith(f"/shop/{TENANT}/acp")
+
+
+def test_acp_checkout_session_lifecycle(shop):
+    client, *_ = shop
+    buyer = {"name": "ACP 买家", "phone": "13800000033"}
+    made = client.post(f"/shop/{TENANT}/acp/checkout_sessions",
+                       json={"line_items": [{"item_id": "SKU-001", "quantity": 2}],
+                             "buyer": buyer},
+                       headers={"Idempotency-Key": "acp-1"})
+    assert made.status_code == 201, made.text
+    view = made.json()["data"]
+    assert view["id"].startswith("SO-") and view["status"] == "ready_for_payment"
+    assert view["totals"][-1]["amount"] > 0
+    ref = view["id"]
+
+    got = client.get(f"/shop/{TENANT}/acp/checkout_sessions/{ref}").json()["data"]
+    assert got["status"] == "ready_for_payment" and got["line_items"][0]["quantity"] == 2
+
+    done = client.post(f"/shop/{TENANT}/acp/checkout_sessions/{ref}/complete")
+    assert done.status_code == 200
+    assert done.json()["data"]["status"] == "ready_for_payment"   # 不到账，只给指引
+    orders = client.app.state.drivers.orders
+    assert not any(e.get("record") == "payment_received"
+                   for e in orders._events() if e.get("order_ref") == ref)
+
+    paid = client.post(f"/shop/{TENANT}/merchant/orders/{ref}/payment",
+                       json={"amount": view["totals"][-1]["amount"] / 100,
+                             "proofRef": "acp-bank-1"}, headers=MERCHANT_H)
+    assert paid.status_code == 200
+    after = client.get(f"/shop/{TENANT}/acp/checkout_sessions/{ref}").json()["data"]
+    assert after["status"] == "completed"
+
+
+def test_acp_requires_buyer_contact(shop):
+    client, *_ = shop
+    r = client.post(f"/shop/{TENANT}/acp/checkout_sessions",
+                    json={"line_items": [{"item_id": "SKU-001", "quantity": 1}],
+                          "buyer": {"name": "只留名"}})
+    assert r.status_code == 400
+    assert "buyer.phone" in r.json()["error"]["detail"]["missing"]
+
+
+def test_acp_mcp_subset(shop):
+    client, *_ = shop
+    init = client.post(f"/shop/{TENANT}/acp/mcp",
+                       json={"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                             "params": {}}).json()
+    assert init["result"]["protocolVersion"] == "2026-04-17"
+    tools = client.post(f"/shop/{TENANT}/acp/mcp",
+                        json={"jsonrpc": "2.0", "id": 2,
+                              "method": "tools/list"}).json()["result"]["tools"]
+    assert {t["name"] for t in tools} == {
+        "create_checkout_session", "get_checkout_session", "complete_checkout_session"}
+    made = client.post(f"/shop/{TENANT}/acp/mcp",
+                       json={"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                             "params": {"name": "create_checkout_session",
+                                        "arguments": {
+                                            "line_items": [{"item_id": "SKU-001",
+                                                            "quantity": 1}],
+                                            "buyer": {"name": "MCP 买家",
+                                                      "phone": "13800000044"}}}}).json()
+    assert made["result"]["structuredContent"]["id"].startswith("SO-")
+    unknown = client.post(f"/shop/{TENANT}/acp/mcp",
+                          json={"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                                "params": {"name": "update_checkout_session"}}).json()
+    assert unknown["error"]["code"] == -32602
+    bad_method = client.post(f"/shop/{TENANT}/acp/mcp",
+                             json={"jsonrpc": "2.0", "id": 5, "method": "nope"}).json()
+    assert bad_method["error"]["code"] == -32601

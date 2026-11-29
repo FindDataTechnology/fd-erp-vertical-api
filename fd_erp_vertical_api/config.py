@@ -78,6 +78,9 @@ class Settings:
     #: 预设默认 ⊕ 校验后的令牌，坏值回落到默认并记 rejected——店面不因配置手抖崩。
     storefront_theme: str | None = field(default=None, repr=False)
     storefront_title: str | None = None
+    #: 对外基址（ACP 发现文档里的 api_base_url 用它拼；反向代理后 request.base_url
+    #: 拿不到公网 scheme/host）。缺省按测试环境域名。
+    public_base_url: str = "https://erp.finddatatech.cloud"
     #: 信用占用失效时点上限（天），与内核同口径（change: close-orphan-credit-reservations）。
     #: 内核缺该字段时自己回退到同一默认值；这里显式声明是为了让部署侧可配。
     credit_reservation_max_days: int = 90
@@ -109,6 +112,8 @@ class Settings:
             storefront_payee=_env("ERP_STOREFRONT_PAYEE"),
             storefront_theme=_env("ERP_STOREFRONT_THEME"),
             storefront_title=_env("ERP_STOREFRONT_TITLE"),
+            public_base_url=(_env("ERP_PUBLIC_BASE_URL", "https://erp.finddatatech.cloud")
+                             or "https://erp.finddatatech.cloud"),
             credit_reservation_max_days=_int_env("ERP_CREDIT_RESERVATION_MAX_DAYS", 90),
             cn_chart=_env("ERP_CN_CHART", "accounts-small.json")
             or "accounts-small.json",

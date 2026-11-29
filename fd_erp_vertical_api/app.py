@@ -52,6 +52,11 @@ HEALTH_PATHS = ("/health", "/healthz")
 #: 在此登记（change: establish-ai-native-ecommerce-stack 0.3/0.4）。
 #: 租户校验不因此消失——店面路由改用**路径参数** `{tenant}`，与本进程绑定租户比对，
 #: 不符一律 404（与 UE 侧「不泄露存在性」同口径）。
+#: ACP 发现文档（Agentic Commerce Protocol）：域级、匿名、不可枚举商家（RFC 明令）。
+ACP_DISCOVERY_PATH = "/.well-known/acp.json"
+#: ACP 协议版本（发现文档与 MCP initialize 同源）。
+ACP_API_VERSION = "2026-04-17"
+
 SHOP_PATHS: dict[str, str] = {
     "/shop/{tenant}/products": "店面商品列表：匿名访客的公开读面",
     "/shop/{tenant}/products/{product_id}": "店面商品详情：匿名访客的公开读面",
@@ -59,6 +64,11 @@ SHOP_PATHS: dict[str, str] = {
     "/shop/{tenant}/orders/{order_ref}": "零售订单查询：凭不透明单号读自己那一单",
     "/shop/{tenant}/payment-instructions": "付款指引：投影租户声明的收款方式（匿名，买家付款前要读）",
     "/shop/{tenant}/storefront-profile": "店面资料：店名 + 付款指引 + 已解析装修主题（匿名；生成器唯一主题来源）",
+    # ACP（change acp-checkout-surface）：外部 AI 买家建会话/查会话/complete；匿名族。
+    "/shop/{tenant}/acp/checkout_sessions": "ACP 建结账会话（匿名；服务端取价建预付单）",
+    "/shop/{tenant}/acp/checkout_sessions/{session_id}": "ACP 查结账会话（只读订单事实）",
+    "/shop/{tenant}/acp/checkout_sessions/{session_id}/complete": "ACP seller-backed complete（只回付款指引，不到账）",
+    "/shop/{tenant}/acp/mcp": "ACP MCP 绑定（JSON-RPC：initialize/tools/list/tools/call）",
     "/shop/{tenant}/orders/{order_ref}/payment": "商家侧到账登记（要商家身份，买家不可达）",
     # 在线收款（establish-ai-native-ecommerce-stack 0.13）：商家自有 PayPal，买家凭
     # 不透明单号发起/捕获；钱进商家授权账户，平台不经手资金；未接商户号 = NOT_WIRED。
@@ -237,7 +247,9 @@ def create_app(settings: Settings, kernel=None, *,
             # 探针豁免：/health 是给 k8s readiness/liveness 用的，探针不带任何
             # 身份（没有 X-ERP-Tenant），若一并过租户闸，Pod 永远不会 Ready。
             # 该端点只回服务名与承载形态，不碰任何业务数据、不泄露租户标识。
-            if request.url.path in HEALTH_PATHS or request.url.path == METRICS_PATH:
+            if (request.url.path in HEALTH_PATHS
+                    or request.url.path == METRICS_PATH
+                    or request.url.path == ACP_DISCOVERY_PATH):
                 return await call_next(request)
             # 店面公开面：匿名可读，不走租户头闸；租户改由路径参数校验（见 storefront.py）
             if SHOP_RE.match(request.url.path):
@@ -307,6 +319,26 @@ def create_app(settings: Settings, kernel=None, *,
         """
         return {"ok": True, "service": "fd-erp-vertical-api",
                 "kernel_transport": settings.kernel_transport}
+
+    @app.get("/.well-known/acp.json", include_in_schema=False)
+    async def acp_discovery():
+        """ACP 发现文档（RFC: rfc.discovery.md）：匿名、可缓存、不枚举商家。
+
+        只声明已实现的能力：checkout 服务、rest+mcp 两种传输、seller-backed 支付
+        （钱进商家账户，平台不代收）。未实现的服务/扩展不出现。
+        """
+        base = settings.public_base_url.rstrip("/")
+        from fastapi.responses import JSONResponse
+        return JSONResponse({
+            "protocol": {"name": "acp", "version": ACP_API_VERSION,
+                         "supported_versions": [ACP_API_VERSION]},
+            "api_base_url": f"{base}/shop/{settings.tenant_id}/acp",
+            "transports": ["rest", "mcp"],
+            "capabilities": {
+                "services": ["checkout"],
+                "supported_currencies": [settings.base_currency],
+            },
+        }, headers={"Cache-Control": "public, max-age=3600"})
 
     @app.get(METRICS_PATH, include_in_schema=False)
     async def metrics():

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 from datetime import date
 from typing import Any
 
@@ -492,6 +493,191 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                            detail={"problems": problems})
         write_theme_file(settings.data_dir, body)
         return ok_shell({"saved": True, "theme": _resolved_theme()})
+
+    # ---- ACP checkout（change acp-checkout-surface）----
+    # 外部 AI 买家经 ACP 建会话（= 预付单）、查状态、complete 拿付款指引。
+    # 三条硬纪律：金额只由服务端取价；到账仍只能由商家写入；未实现的动作不声明。
+
+    ACP_API_VERSION = "2026-04-17"
+
+    def _acp_payment_handler() -> dict[str, Any]:
+        payment = _payment_payload() or {}
+        return {"handler": "seller_backed",
+                "note": "钱进商家自有账户；平台不经手资金，不代收、不分账",
+                "instructions": payment.get("instructions"),
+                "payee": payment.get("payee"),
+                "settlement": payment.get("settlement")}
+
+    def _acp_session(d: Drivers, order_ref: str) -> dict[str, Any]:
+        try:
+            ev = d.orders._latest(order_ref)
+        except TemplateError as exc:
+            raise ApiError("NOT_FOUND", "会话不存在", detail={}) from exc
+        payload = ev.get("payload") or {}
+        if ev.get("record") != "order" or payload.get("settlement_mode") != "prepaid":
+            raise ApiError("NOT_FOUND", "会话不存在", detail={})
+        paid = any(e.get("record") == "payment_received"
+                   and e.get("order_ref") == order_ref
+                   and e.get("status") == "accepted"
+                   for e in d.orders._events())
+        amount = str(payload.get("amount_total") or "")
+        currency = str(payload.get("currency") or settings.base_currency)
+        lines = []
+        for ln in payload.get("lines") or []:
+            lines.append({"id": f"{order_ref}:{ln.get('product')}",
+                          "item_id": ln.get("product"),
+                          "name": ln.get("product"),
+                          "quantity": int(float(ln.get("qty") or 0)),
+                          "unit_amount": int(round(float(ln.get("unit_price") or 0) * 100)),
+                          "currency": ln.get("currency") or currency})
+        messages = [] if paid else [{"type": "info",
+                                     "text": (_payment_payload() or {}).get(
+                                         "instructions") or "请按商家指引付款"}]
+        return {
+            "id": order_ref,
+            "status": "completed" if paid else "ready_for_payment",
+            "currency": currency,
+            "line_items": lines,
+            "totals": [{"type": "subtotal", "amount": int(round(float(amount or 0) * 100))},
+                       {"type": "total", "amount": int(round(float(amount or 0) * 100))}],
+            "messages": messages,
+            "payment": _acp_payment_handler(),
+        }
+
+    def _acp_create(d: Drivers, body: dict[str, Any],
+                    request: Request) -> dict[str, Any]:
+        idem = (request.headers.get("idempotency-key") or "").strip()
+        if idem:
+            seen = _ORDER_IDEMPOTENCY.get("acp:" + idem)
+            if seen is not None:
+                return seen
+        items = body.get("line_items") or body.get("items") or []
+        if not isinstance(items, list) or not items:
+            raise ApiError("INVALID_ARGUMENT", "line_items 须为非空数组",
+                           detail={"missing": "line_items"})
+        lines = []
+        for it in items:
+            if not isinstance(it, dict):
+                raise ApiError("INVALID_ARGUMENT", "line_item 须为对象")
+            code = str(it.get("item_id") or it.get("id") or "").strip()
+            qty = it.get("quantity")
+            if not code or not isinstance(qty, int) or qty < 1:
+                raise ApiError("INVALID_ARGUMENT",
+                               "line_item 须含 item_id 与正整数 quantity",
+                               detail={"item": it})
+            lines.append({"product_code": code, "qty": qty})
+        buyer = body.get("buyer") or {}
+        ship_to = {"name": str(buyer.get("name") or "").strip(),
+                   "phone": str(buyer.get("phone") or "").strip(),
+                   "address": str(buyer.get("address") or "").strip()}
+        missing = [k for k in ("name", "phone") if not ship_to[k]]
+        if missing:
+            raise ApiError("INVALID_ARGUMENT",
+                           "会话缺少收货联系信息",
+                           detail={"missing": ["buyer." + k for k in missing]})
+        channel = settings.retail_channel
+        if not channel:
+            raise ApiError("NOT_FOUND", "店面不存在")
+        try:
+            out = d.orders.accept_prepaid_order(
+                lines, _today(), channel=channel, ship_to=ship_to,
+                requested_by="acp")
+        except TemplateError as exc:
+            raise adapt_exception(exc) from exc
+        view = _acp_session(d, out["order_ref"])
+        if idem:
+            _ORDER_IDEMPOTENCY["acp:" + idem] = view
+        return view
+
+    @app.post("/shop/{tenant}/acp/checkout_sessions", status_code=201)
+    async def acp_create_checkout(tenant: str, body: dict[str, Any],
+                                  request: Request):
+        _rate_check(request.client.host if request.client else "unknown")
+        return ok_shell(_acp_create(shop_context(tenant), body, request))
+
+    @app.get("/shop/{tenant}/acp/checkout_sessions/{session_id}")
+    async def acp_get_checkout(tenant: str, session_id: str, request: Request):
+        _rate_check(request.client.host if request.client else "unknown")
+        return ok_shell(_acp_session(shop_context(tenant), session_id))
+
+    @app.post("/shop/{tenant}/acp/checkout_sessions/{session_id}/complete")
+    async def acp_complete_checkout(tenant: str, session_id: str,
+                                    request: Request):
+        _rate_check(request.client.host if request.client else "unknown")
+        # seller-backed：不写到账，只回付款指引（到账仍由商家凭据登记）
+        return ok_shell(_acp_session(shop_context(tenant), session_id))
+
+    # ---- ACP MCP 绑定（JSON-RPC 子集：initialize / tools/list / tools/call）----
+
+    ACP_TOOLS = [
+        {"name": "create_checkout_session",
+         "description": "Create a prepaid checkout session for this store.",
+         "inputSchema": {"type": "object", "required": ["line_items"],
+                         "properties": {
+                             "line_items": {"type": "array", "items": {
+                                 "type": "object",
+                                 "required": ["item_id", "quantity"],
+                                 "properties": {"item_id": {"type": "string"},
+                                                "quantity": {"type": "integer",
+                                                             "minimum": 1}}}},
+                             "buyer": {"type": "object", "properties": {
+                                 "name": {"type": "string"},
+                                 "phone": {"type": "string"},
+                                 "address": {"type": "string"}}}}}},
+        {"name": "get_checkout_session",
+         "description": "Read a checkout session's status and totals.",
+         "inputSchema": {"type": "object", "required": ["session_id"],
+                         "properties": {"session_id": {"type": "string"}}}},
+        {"name": "complete_checkout_session",
+         "description": "Complete checkout with seller-backed payment: returns "
+                        "payment instructions; payment is confirmed by the merchant.",
+         "inputSchema": {"type": "object", "required": ["session_id"],
+                         "properties": {"session_id": {"type": "string"}}}},
+    ]
+
+    def _rpc_result(rid, result):
+        return {"jsonrpc": "2.0", "id": rid, "result": result}
+
+    def _rpc_error(rid, code, message, data=None):
+        err = {"code": code, "message": message}
+        if data is not None:
+            err["data"] = data
+        return {"jsonrpc": "2.0", "id": rid, "error": err}
+
+    @app.post("/shop/{tenant}/acp/mcp")
+    async def acp_mcp(tenant: str, body: dict[str, Any], request: Request):
+        _rate_check(request.client.host if request.client else "unknown")
+        d = shop_context(tenant)
+        rid = body.get("id")
+        method = body.get("method")
+        params = body.get("params") or {}
+        if method == "initialize":
+            return _rpc_result(rid, {
+                "protocolVersion": ACP_API_VERSION,
+                "serverInfo": {"name": "finddata-acp-storefront",
+                               "version": "0.1.0"},
+                "capabilities": {"tools": {}}})
+        if method == "tools/list":
+            return _rpc_result(rid, {"tools": ACP_TOOLS})
+        if method == "tools/call":
+            name = params.get("name")
+            args = params.get("arguments") or {}
+            try:
+                if name == "create_checkout_session":
+                    view = _acp_create(d, args, request)
+                elif name == "get_checkout_session":
+                    view = _acp_session(d, str(args.get("session_id") or ""))
+                elif name == "complete_checkout_session":
+                    view = _acp_session(d, str(args.get("session_id") or ""))
+                else:
+                    return _rpc_error(rid, -32602, f"unknown tool: {name}")
+            except ApiError as exc:
+                return _rpc_result(rid, {"content": [
+                    {"type": "text", "text": str(exc)}], "isError": True})
+            return _rpc_result(rid, {"content": [
+                {"type": "text", "text": json.dumps(view, ensure_ascii=False)}],
+                "structuredContent": view})
+        return _rpc_error(rid, -32601, f"method not found: {method}")
 
     # 商家自有 PayPal（paypal.create_order / capture_order，经连接器运行时）：
     # 钱进商家授权的 PayPal 账户，平台不经手资金。买家侧凭不透明单号发起——
