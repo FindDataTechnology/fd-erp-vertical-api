@@ -25,6 +25,7 @@ from fastapi import FastAPI, Request, Response
 
 from fd_erp_vertical_templates.connectors.checkout import PayPalCheckout
 from fd_erp_vertical_templates.errors import TemplateError
+from fd_erp_vertical_templates.storefront_theme import theme_env
 
 from .config import Settings
 from .drivers import Drivers
@@ -406,21 +407,42 @@ def register_storefront_face(app: FastAPI, settings: Settings,
     # 投影租户清单的 `settlement`/`payee` 面向买家：收款去向本就该给买家看。
     # 未声明 ⇒ 如实 NOT_WIRED（不造默认收款账户，也不假装可在线支付）。
 
-    @app.get("/shop/{tenant}/payment-instructions")
-    async def shop_payment_instructions(tenant: str, request: Request):
-        _rate_check(request.client.host if request.client else "unknown")
-        shop_context(tenant)
+    def _payment_payload() -> dict[str, Any] | None:
+        """付款指引投影（租户声明）；未声明返回 None（两个读面共用这一份口径）。"""
         settlement = (settings.storefront_settlement or "").strip()
         payee = (settings.storefront_payee or "").strip()
         if not settlement or not payee:
-            raise ApiError("NOT_WIRED", "本店未声明收款方式，暂无法付款",
-                           detail={"missing": "settlement/payee"})
+            return None
         out: dict[str, Any] = {"settlement": settlement, "payee": payee,
                                "note": "钱进商家自有账户；平台不经手资金"}
         if settlement == "offline_transfer":
             out["instructions"] = ("请向上述收款账户转账，转账备注填写订单号；"
                                    "付款后凭订单号在店面查询到账状态。")
-        return ok_shell(out)
+        return out
+
+    @app.get("/shop/{tenant}/payment-instructions")
+    async def shop_payment_instructions(tenant: str, request: Request):
+        _rate_check(request.client.host if request.client else "unknown")
+        shop_context(tenant)
+        payment = _payment_payload()
+        if payment is None:
+            raise ApiError("NOT_WIRED", "本店未声明收款方式，暂无法付款",
+                           detail={"missing": "settlement/payee"})
+        return ok_shell(payment)
+
+    # ---- 店面资料（change merchant-storefront-theming）----
+    # 装修的唯一真源：生成器只消费这里返回的已解析主题，绝不自己合并第二遍。
+
+    @app.get("/shop/{tenant}/storefront-profile")
+    async def shop_storefront_profile(tenant: str, request: Request):
+        _rate_check(request.client.host if request.client else "unknown")
+        shop_context(tenant)
+        parsed = theme_env(settings.storefront_theme)
+        return ok_shell({
+            "shop_title": (settings.storefront_title or "").strip() or None,
+            "payment": _payment_payload(),
+            "theme": parsed,
+        })
 
     # 商家自有 PayPal（paypal.create_order / capture_order，经连接器运行时）：
     # 钱进商家授权的 PayPal 账户，平台不经手资金。买家侧凭不透明单号发起——

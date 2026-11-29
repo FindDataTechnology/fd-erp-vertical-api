@@ -74,6 +74,10 @@ class Settings:
     #: D4）。两者都缺 ⇒ 付款指引如实 NOT_WIRED，不造默认收款账户。
     storefront_settlement: str | None = None
     storefront_payee: str | None = None
+    #: 店面装修声明（JSON 字符串，change merchant-storefront-theming）。解析在 API：
+    #: 预设默认 ⊕ 校验后的令牌，坏值回落到默认并记 rejected——店面不因配置手抖崩。
+    storefront_theme: str | None = field(default=None, repr=False)
+    storefront_title: str | None = None
     #: 信用占用失效时点上限（天），与内核同口径（change: close-orphan-credit-reservations）。
     #: 内核缺该字段时自己回退到同一默认值；这里显式声明是为了让部署侧可配。
     credit_reservation_max_days: int = 90
@@ -103,6 +107,8 @@ class Settings:
             merchant_token=_env("ERP_MERCHANT_TOKEN"),
             storefront_settlement=_env("ERP_STOREFRONT_SETTLEMENT"),
             storefront_payee=_env("ERP_STOREFRONT_PAYEE"),
+            storefront_theme=_env("ERP_STOREFRONT_THEME"),
+            storefront_title=_env("ERP_STOREFRONT_TITLE"),
             credit_reservation_max_days=_int_env("ERP_CREDIT_RESERVATION_MAX_DAYS", 90),
             cn_chart=_env("ERP_CN_CHART", "accounts-small.json")
             or "accounts-small.json",

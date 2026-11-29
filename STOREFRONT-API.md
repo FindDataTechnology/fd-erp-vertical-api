@@ -27,6 +27,7 @@
 | GET | `/shop/{tenant}/products` | 无（公开读面） | 匿名 |
 | GET | `/shop/{tenant}/products/{product_id}` | 无（公开读面） | 匿名 |
 | GET | `/shop/{tenant}/payment-instructions` | 无（公开读面：买家付款前要读） | 匿名 |
+| GET | `/shop/{tenant}/storefront-profile` | 无（公开读面：店面装修的唯一来源） | 匿名 |
 
 ### 匿名理由与声明出处
 
@@ -89,8 +90,18 @@
   不登记到账、订单停留待付款（0.12「未到账不倒流」纪律）。
 - **声明出处**：`establish-ai-native-ecommerce-stack` 任务 0.13（本 change）。
 
-## 3. 交易协商（匿名 + 委托）
+## 2.D 店面资料与装修（change `merchant-storefront-theming`）
 
+- **`GET /storefront-profile`** 是店面装修的唯一真源：返回店名、付款指引投影与**已解析主题**
+  `{preset, declared, tokens, rejected[], errors[]}`。生成器只消费它，不自行合并。
+- **解析在 API**：预设默认 ⊕ 商家令牌；坏令牌丢弃并记 `rejected`，未知预设记 `errors`
+  且回落默认预设（已开的店不因一次坏配置整页失败）。开张前的清单闸对同一份声明
+  采取更严口径：任何 `errors`/`rejected` 都拒绝开张（`open_shop.py`）。
+- **防注入**：颜色只认 `#rrggbb`，字体/密度是枚举查表；商家字符串永远不进样式表。
+- 声明来源：部署 env `ERP_STOREFRONT_THEME`（JSON，投影自租户清单 `theme`）；
+  店名来源 `ERP_STOREFRONT_TITLE`。
+
+## 3. 交易协商（匿名 + 委托）
 > change `establish-ai-native-trade-discovery` 2.x。这三条在 `app.SHOP_PATHS` 匿名豁免
 > 清单里（店面路径参数租户闸），**契约正文见 [`TRADE-API.md`](TRADE-API.md)** ——
 > 这里只登记身份口径，避免同一行为在两张表各写一遍。

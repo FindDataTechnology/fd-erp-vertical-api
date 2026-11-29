@@ -449,3 +449,54 @@ def test_merchant_routes_fail_closed_without_token_config(tmp_path):
                              "X-ERP-Merchant-Token": "anything"})
     assert r.status_code == 503
     assert r.json()["error"]["code"] == "MERCHANT_NOT_CONFIGURED"
+
+
+def test_storefront_profile_default_theme(shop):
+    """未声明装修 ⇒ 系统默认预设，并如实标 declared=false。"""
+    client, *_ = shop
+    got = client.get(f"/shop/{TENANT}/storefront-profile", headers={})
+    assert got.status_code == 200, got.text
+    data = got.json()["data"]
+    assert data["theme"]["preset"] == "wholesale"
+    assert data["theme"]["declared"] is False
+    assert data["theme"]["tokens"]["paper"].startswith("#")
+    assert data["payment"]["settlement"] == "offline_transfer"
+    for internal in ("data_dir", "ERP_STOREFRONT", "storefront_theme"):
+        assert internal not in got.text
+
+
+def _theme_client(tmp_path, raw):
+    settings = Settings(tenant_id=TENANT, data_dir=str(tmp_path / "data"),
+                        retail_channel=CHANNEL,
+                        storefront_theme=raw,
+                        storefront_title="装修示例店")
+    return TestClient(create_app(settings, cart_store=CartStore()))
+
+
+def test_storefront_profile_theme_override_applied(tmp_path):
+    client = _theme_client(
+        tmp_path, '{"preset":"market","tokens":{"accent":"#2f4a36","density":"compact"}}')
+    data = client.get(f"/shop/{TENANT}/storefront-profile").json()["data"]
+    assert data["shop_title"] == "装修示例店"
+    assert data["theme"]["preset"] == "market"
+    assert data["theme"]["tokens"]["accent"] == "#2f4a36"
+    assert data["theme"]["tokens"]["density"] == "compact"
+    assert data["theme"]["rejected"] == []
+
+
+def test_storefront_profile_bad_token_rejected_not_fatal(tmp_path):
+    """坏令牌只丢弃并记原因；未知预设记 errors 且回落默认——店面不整页失败。"""
+    client = _theme_client(
+        tmp_path, '{"preset":"corner-shop","tokens":{"paper":"url(x)","ink":"#eeeeee","bogus":1}}')
+    data = client.get(f"/shop/{TENANT}/storefront-profile").json()["data"]
+    theme = data["theme"]
+    assert theme["preset"] == "corner-shop"
+    assert theme["tokens"]["paper"]  # 回落预设默认
+    assert {r["key"] for r in theme["rejected"]} == {"paper", "ink", "bogus"}
+    # 生效令牌里绝不出现商家原始串（rejected 只作诊断回显，不进样式表）
+    assert "url(" not in json.dumps(theme["tokens"])
+
+    bad_preset = _theme_client(tmp_path, '{"preset":"nope"}')
+    theme2 = bad_preset.get(f"/shop/{TENANT}/storefront-profile").json()["data"]["theme"]
+    assert theme2["preset"] == "wholesale"
+    assert theme2["errors"]
