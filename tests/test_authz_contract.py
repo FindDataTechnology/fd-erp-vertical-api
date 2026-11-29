@@ -20,6 +20,7 @@ PAAS_REQUIRED_GRANTS_UNION = {
     # SE
     "order.write.proxy", "crm.read", "crm.visit.write",
     "alert.handle", "statement.confirm.proxy",
+    "aftersale.disposition.read", "aftersale.disposition.write",
     # SP
     "po.read", "po.accept", "delivery.feedback",
     "statement.read", "invoice.upload",

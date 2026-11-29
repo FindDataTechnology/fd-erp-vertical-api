@@ -20,7 +20,7 @@ from fd_erp_vertical_api.app import create_app
 from fd_erp_vertical_api.cart import CartStore
 from fd_erp_vertical_api.config import Settings
 
-TENANT = "api-e2e"
+TENANT = "api_e2e"
 CHANNEL = "retail-online"
 SHIP = {"name": "收货甲", "phone": "13800000001", "address": "示例地址"}
 

@@ -677,6 +677,78 @@ def register_se_face(app, settings, d: Drivers, kernel,
                          "note": "推送留痕在底座网关广播账本（唯一真源）；"
                                  "客户确认仍走 UE 端确认门，SE 端不可代拍"})
 
+    # ---- 售后台（add-erp-aftersale-disposition）：运营侧处置车道 ----
+    #
+    # 客户侧申请与运营侧处置用不同 grant：`aftersale.write`（客户提申请）与
+    # `aftersale.disposition.read/write`（业务员处置）互不覆盖。数据域仍按
+    # 「业务员名下客户」收口：只能处置自己名下客户的申请，越域与不存在同码 404。
+    # 数量事实不在这里产生——完成态要求绑定已确认的库存单据（见模板层 complete）。
+
+    def _owned_aftersale(ref: str, staff: str) -> None:
+        owner = d.aftersales.owner_of(ref)
+        _owned_or_404(owner, staff)
+
+    @app.get("/erp/supply-chain/v1/se/aftersale-requests")
+    async def se_aftersale_queue(request: Request,
+                                 ctx: dict = Depends(se_route("aftersale.disposition.read"))):
+        q = request.query_params
+        offset, limit = parse_page_params(q.get("offset"), q.get("limit"))
+        owned = {s["entity_id"] for s in _owned_customers(d, ctx["staff"])}
+        out = d.aftersales.aftersale_queue(
+            status=(q.get("status") or "").strip() or None,
+            offset=0, limit=10_000)
+        rows = [r for r in out["rows"] if r.get("customerId") in owned]
+        return list_shell(rows, offset=offset, limit=limit,
+                          extra={"total": len(rows)})
+
+    @app.get("/erp/supply-chain/v1/se/aftersale-requests/{request_id}")
+    async def se_aftersale_detail(request_id: str,
+                                  ctx: dict = Depends(se_route("aftersale.disposition.read"))):
+        _owned_aftersale(request_id, ctx["staff"])
+        owner = d.aftersales.owner_of(request_id)
+        out = d.aftersales.aftersale_of(owner, request_id)
+        out["dispositions"] = d.aftersales.dispositions(request_id)["rows"]
+        return ok_shell(out)
+
+    @app.post("/erp/supply-chain/v1/se/aftersale-requests/{request_id}/accept")
+    async def se_aftersale_accept(request_id: str, body: dict[str, Any],
+                                  ctx: dict = Depends(se_route("aftersale.disposition.write"))):
+        _owned_aftersale(request_id, ctx["staff"])
+        return ok_shell(d.aftersales.accept(
+            request_id, by=f"se:{ctx['staff']}",
+            note=str(body.get("note") or "").strip() or None))
+
+    @app.post("/erp/supply-chain/v1/se/aftersale-requests/{request_id}/processing")
+    async def se_aftersale_processing(request_id: str, body: dict[str, Any],
+                                      ctx: dict = Depends(se_route("aftersale.disposition.write"))):
+        _owned_aftersale(request_id, ctx["staff"])
+        return ok_shell(d.aftersales.start_processing(
+            request_id, by=f"se:{ctx['staff']}",
+            note=str(body.get("note") or "").strip() or None))
+
+    @app.post("/erp/supply-chain/v1/se/aftersale-requests/{request_id}/complete")
+    async def se_aftersale_complete(request_id: str, body: dict[str, Any],
+                                    ctx: dict = Depends(se_route("aftersale.disposition.write"))):
+        _owned_aftersale(request_id, ctx["staff"])
+        inventory_ref = str(body.get("inventoryRef") or body.get("inventory_ref")
+                            or "").strip()
+        if not inventory_ref:
+            raise ApiError("INVALID_ARGUMENT",
+                           "完成处置须给 inventoryRef（已确认的入库/出库单）")
+        return ok_shell(d.aftersales.complete(
+            request_id, inventory_ref, by=f"se:{ctx['staff']}",
+            note=str(body.get("note") or "").strip() or None))
+
+    @app.post("/erp/supply-chain/v1/se/aftersale-requests/{request_id}/reject")
+    async def se_aftersale_reject(request_id: str, body: dict[str, Any],
+                                  ctx: dict = Depends(se_route("aftersale.disposition.write"))):
+        _owned_aftersale(request_id, ctx["staff"])
+        reason = str(body.get("reason") or "").strip()
+        if not reason:
+            raise ApiError("INVALID_ARGUMENT", "驳回须给 reason")
+        return ok_shell(d.aftersales.reject(
+            request_id, reason, by=f"se:{ctx['staff']}"))
+
     # 契约 §6：AI 助手入口无独立端点（复用底座 chat/WS 面）。
 
 

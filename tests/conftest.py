@@ -33,8 +33,8 @@ from fd_erp_vertical_api.config import Settings  # noqa: E402
 from fd_erp_vertical_api.kernel_client import InProcessKernelClient  # noqa: E402
 from fd_erp_vertical_api.pagesets import load_pageset_auth  # noqa: E402
 
-TENANT = "api-e2e"
-TENANT_B = "intruder-tenant"
+TENANT = "api_e2e"
+TENANT_B = "intruder_tenant"
 
 FULL_GRANTS = {
     "supply-chain.ue": ["catalog.read", "order.write", "statement.confirm",
@@ -48,7 +48,9 @@ FULL_GRANTS_4 = {
     **FULL_GRANTS,
     "supply-chain.se": ["catalog.read", "order.write.proxy", "crm.read",
                         "crm.visit.write", "alert.handle",
-                        "statement.confirm.proxy", "ai.chat"],
+                        "statement.confirm.proxy",
+                        "aftersale.disposition.read",
+                        "aftersale.disposition.write", "ai.chat"],
     "supply-chain.sp": ["po.read", "po.accept", "delivery.feedback",
                         "statement.read", "invoice.upload", "ai.chat"],
     "supply-chain.cp": ["waybill.read", "waybill.accept", "dock.reserve",

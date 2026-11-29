@@ -21,7 +21,7 @@ from fd_erp_vertical_api.cart import CartStore
 from fd_erp_vertical_api.config import Settings
 from fd_erp_vertical_api.errors import ApiError
 
-TENANT = "api-e2e"
+TENANT = "api_e2e"
 GRANTS = json.dumps({
     "supply-chain.se": ["catalog.read", "statement.confirm.proxy", "ai.chat"],
     "supply-chain.sp": ["po.read", "statement.read", "invoice.upload", "ai.chat"],

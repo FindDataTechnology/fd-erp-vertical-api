@@ -192,8 +192,12 @@ def build_drivers(settings: Settings, kernel) -> Drivers:
                                           kernel=kernel)
     logistics = DemoLogisticsAdapter()
     wms = DemoWmsAdapter(load_wms_snapshot(settings.wms_snapshot_file))
+    # 库存作业车道先建：售后处置完成态要核「绑定单据是否已过确认门」，
+    # 数量事实由本车道产生，处置面不造库存。
+    inventory = InventoryLane(settings.tenant_id, data_dir, kernel)
     aftersales = AfterSalesOrchestrator(settings.tenant_id, data_dir, master,
-                                        orders=orders)
+                                        orders=orders, kernel=kernel,
+                                        inventory=inventory)
     crm = CrmOrchestrator(settings.tenant_id, data_dir, master)
     invoices = InvoiceRequestLane(settings.tenant_id, kernel)
     # 注入内核 = 本层可以把交付事实写进事件层；是否真写由双写开关决定（默认关）。
@@ -207,7 +211,7 @@ def build_drivers(settings: Settings, kernel) -> Drivers:
                                    base_currency=settings.base_currency)
     # 库存作业车道：入库/出库/调拨/盘点落内核数量面事实。模板层不过确认门
     # （内核工具面契约把 decide_event 列为模板「故意不覆盖」），拍板由本层端点完成。
-    inventory = InventoryLane(settings.tenant_id, data_dir, kernel)
+    # （实例已在售后编排之前装配，见上。）
     # 口径册与成本计价：口径是唯一出处，成本按口径重放事件——不建成本表、不改迁移。
     policy = PolicyBook(settings.tenant_id, data_dir)
     cost = CostEngine(settings.tenant_id, data_dir, kernel, policy,

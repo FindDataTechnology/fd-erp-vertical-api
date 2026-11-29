@@ -64,6 +64,9 @@ KNOWN_GRANTS: frozenset[str] = frozenset({
     # SE 业务员（supply-chain.se）
     "crm.read", "crm.visit.write", "order.write.proxy",
     "alert.handle", "statement.confirm.proxy",
+    # 售后处置（add-erp-aftersale-disposition）：客户侧 aftersale.write 管「提申请」，
+    # 这两个管「接单/推进/完成/驳回」，互不覆盖。
+    "aftersale.disposition.read", "aftersale.disposition.write",
     # SP 供应商（supply-chain.sp）
     "po.read", "po.accept", "delivery.feedback",
     "statement.read", "invoice.upload",
