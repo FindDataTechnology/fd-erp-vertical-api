@@ -65,6 +65,19 @@ def test_full_trace_flow(client):
                   {"plot": plot, "crop": crop,
                    "start": "2026-11-01", "end": "2026-11-30"})
     token = batch["payload"]["public_token"]
+    # 修订轨迹：改前/改后可见
+    ops = client.get("/erp/agriculture/v1/operations", headers=H).json()["data"]
+    op_ref = ops[0]["ref"]
+    r = client.patch(f"/erp/agriculture/v1/operations/{op_ref}", headers=H,
+                     json={"qty": "11"})
+    assert r.status_code == 200, r.text
+    hist = client.get(f"/erp/agriculture/v1/operations/{op_ref}/history",
+                      headers=H).json()["data"]["history"]
+    assert hist[-1]["changes"]["qty"] == {"before": "10", "after": "11"}
+    # 按地块导出
+    r = client.get(f"/erp/agriculture/v1/operations.xlsx?plot={plot}", headers=H)
+    if r.status_code != 501:
+        assert r.status_code == 200 and r.content[:2] == b"PK"
 
     # 匿名页：不带任何租户/身份头
     r = client.get(f"/shop/{TENANT}/trace/{token}")

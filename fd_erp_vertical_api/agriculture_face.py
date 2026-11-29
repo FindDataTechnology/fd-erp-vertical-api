@@ -28,6 +28,23 @@ TENANT_HEADER = "X-ERP-Tenant"
 STAFF_HEADER = "X-ERP-Staff"
 
 
+def _xlsx_bytes(rows: list[dict[str, Any]]) -> bytes:
+    try:
+        from openpyxl import Workbook
+    except ImportError as exc:  # pragma: no cover - 镜像应装
+        raise ApiError("NOT_WIRED", "Excel 导出依赖 openpyxl 未安装") from exc
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "作业记录"
+    ws.append(["日期", "类型", "记录号", "地块", "作物", "数量", "单位", "操作人", "作废"])
+    for r in rows:
+        ws.append([r["date"], r["type"], r["ref"], r["plot"], r["crop"],
+                   r["qty"], r["unit"], r["person"], r["voided"]])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
 def register_agriculture_face(app, settings, d: Drivers, auth: PagesetAuth) -> None:
     def agri_route(grant: str):
         def _dep(request: Request) -> dict[str, Any]:
@@ -99,6 +116,32 @@ def register_agriculture_face(app, settings, d: Drivers, auth: PagesetAuth) -> N
         return list_shell(rows, offset=0, limit=len(rows) or 1,
                           extra={"total": len(rows)})
 
+    @app.get("/erp/agriculture/v1/operations.xlsx")
+    async def agri_export_operations(request: Request,
+                                     ctx: dict = Depends(agri_route("agri.read"))):
+        q = request.query_params
+        rows = _run(_book().export_rows,
+                    plot=(q.get("plot") or "").strip() or None,
+                    batch=(q.get("batch") or "").strip() or None,
+                    date_from=(q.get("from") or "").strip() or None,
+                    date_to=(q.get("to") or "").strip() or None)
+        return Response(_xlsx_bytes(rows),
+                        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition":
+                                 'attachment; filename="agriculture.xlsx"'})
+
+    @app.get("/erp/agriculture/v1/operations/{ref}/history")
+    async def agri_operation_history(ref: str,
+                                     ctx: dict = Depends(agri_route("agri.read"))):
+        return ok_shell({"ref": ref, "history": _run(
+            _book().history, "operation", ref)})
+
+    @app.get("/erp/agriculture/v1/master/{ref}/history")
+    async def agri_master_history(ref: str,
+                                  ctx: dict = Depends(agri_route("agri.read"))):
+        return ok_shell({"ref": ref, "history": _run(
+            _book().history, "master", ref)})
+
     @app.patch("/erp/agriculture/v1/operations/{ref}")
     async def agri_revise_operation(ref: str, body: dict[str, Any],
                                     ctx: dict = Depends(agri_route("agri.write"))):
@@ -145,20 +188,7 @@ def register_agriculture_face(app, settings, d: Drivers, auth: PagesetAuth) -> N
     async def agri_export_batch(ref: str,
                                 ctx: dict = Depends(agri_route("agri.read"))):
         rows = _run(_book().export_rows, batch=ref)
-        try:
-            from openpyxl import Workbook
-        except ImportError as exc:  # pragma: no cover - 镜像应装
-            raise ApiError("NOT_WIRED", "Excel 导出依赖 openpyxl 未安装") from exc
-        wb = Workbook()
-        ws = wb.active
-        ws.title = "作业记录"
-        ws.append(["日期", "类型", "记录号", "地块", "作物", "数量", "单位", "操作人", "作废"])
-        for r in rows:
-            ws.append([r["date"], r["type"], r["ref"], r["plot"], r["crop"],
-                       r["qty"], r["unit"], r["person"], r["voided"]])
-        buf = io.BytesIO()
-        wb.save(buf)
-        return Response(buf.getvalue(),
+        return Response(_xlsx_bytes(rows),
                         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={"Content-Disposition":
                                  f'attachment; filename="{ref}.xlsx"'})
