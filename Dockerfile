@@ -55,6 +55,10 @@ RUN pip install --no-cache-dir --no-deps .
 # 3a) 链探针（随镜像出片，供 CronJob fd-trade-chain-probe 在集群内跑）。
 #     正本在 fd-erp/tools/，本副本带出处行；两处内容由 fd-erp 的 check_all 对拍。
 COPY fd-erp-vertical-api/scripts/trade_roundtrip.py /app/scripts/trade_roundtrip.py
+# 3a2) 开张种子（change storefront-multi-tenant-publishing 配套）：在 pod 内直接
+#     `python /app/scripts/seed_storefront.py` 铺店面商品/零售价，不再需要 kubectl cp。
+COPY fd-erp-vertical-api/scripts/seed_storefront.py /app/scripts/seed_storefront.py
+COPY fd-erp-vertical-api/scripts/seed_demo.py /app/scripts/seed_demo.py
 
 # 3b) 店目录（change establish-ai-native-trade-discovery 1.x）：与 ERP API 同镜像、
 #     不同入口（`fd-shop-directory serve`）。为什么不单独出片：目录只依赖 fastapi/uvicorn，
