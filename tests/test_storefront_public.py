@@ -684,3 +684,22 @@ def test_acp_carts_lifecycle(shop):
     cancel = client.post(f"/shop/{TENANT}/acp/carts/{cid}/cancel")
     assert cancel.status_code == 200 and cancel.json()["data"]["canceled"] is True
     assert client.get(f"/shop/{TENANT}/acp/carts/{cid}").status_code == 404
+
+
+def test_acp_checkout_from_cart(shop):
+    client, *_ = shop
+    made = client.post(f"/shop/{TENANT}/acp/carts",
+                       json={"line_items": [{"item_id": "SKU-001", "quantity": 2}]})
+    cid = made.json()["data"]["id"]
+    order = client.post(f"/shop/{TENANT}/acp/checkout_sessions",
+                        json={"cart_id": cid,
+                              "buyer": {"name": "篮转单", "phone": "13800000077"}})
+    assert order.status_code == 201, order.text
+    view = order.json()["data"]
+    assert view["totals"][-1]["amount"] == 19800
+    assert client.get(f"/shop/{TENANT}/acp/carts/{cid}").status_code == 404
+
+    missing = client.post(f"/shop/{TENANT}/acp/checkout_sessions",
+                          json={"buyer": {"name": "x", "phone": "1"}})
+    assert missing.status_code == 400
+    assert "line_items/cart_id" in missing.json()["error"]["detail"]["missing"]

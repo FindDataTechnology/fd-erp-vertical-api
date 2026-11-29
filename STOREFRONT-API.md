@@ -122,6 +122,8 @@ complete（seller-backed：只回付款指引，不到账）。
 
 - 发现文档 `/.well-known/acp.json`：`protocol` + `api_base_url` + `transports=[rest,mcp]` +
   `capabilities.services=["checkout","carts"]`；feed/update/cancel checkout 仍未实现、不声明。
+- **本店扩展**：`POST /acp/checkout_sessions` 接受 `cart_id`（替代 line_items）——读该篮的行、
+  建预付单、成功后取消篮。规范把 cart→checkout 列为推迟项，这里只做最小转换，不引入新订单语义。
 - carts：进程内、每租户一份、无状态机（存在或 404）；只存 item_id/quantity，金额服务端取价；
   规范里 cart→checkout 转换是推迟项，本实现也不做转换。
 - 会话 id = 订单号；金额服务端取价；`complete` **不写任何到账事实**，到账仍由商家令牌登记。

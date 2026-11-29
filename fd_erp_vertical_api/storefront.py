@@ -562,27 +562,38 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         }
 
     def _acp_create(d: Drivers, body: dict[str, Any],
-                    request: Request) -> dict[str, Any]:
+                    request: Request, tenant: str) -> dict[str, Any]:
         idem = (request.headers.get("idempotency-key") or "").strip()
         if idem:
             seen = _ORDER_IDEMPOTENCY.get("acp:" + idem)
             if seen is not None:
                 return seen
-        items = body.get("line_items") or body.get("items") or []
-        if not isinstance(items, list) or not items:
-            raise ApiError("INVALID_ARGUMENT", "line_items 须为非空数组",
-                           detail={"missing": "line_items"})
-        lines = []
-        for it in items:
-            if not isinstance(it, dict):
-                raise ApiError("INVALID_ARGUMENT", "line_item 须为对象")
-            code = str(it.get("item_id") or it.get("id") or "").strip()
-            qty = it.get("quantity")
-            if not code or not isinstance(qty, int) or qty < 1:
+        cart_id = str(body.get("cart_id") or "").strip()
+        if cart_id:
+            # 本店扩展：由 ACP cart 转结账会话（规范里 cart→checkout 是推迟项；
+            # 这里只做"读行 + 建单 + 取消篮"，不引入新的订单语义）。
+            cart = _ACP_CARTS.get((tenant, cart_id))
+            if cart is None:
+                raise ApiError("NOT_FOUND", "购物车不存在", detail={})
+            lines = [{"product_code": ln["item_id"], "qty": ln["quantity"]}
+                     for ln in cart["lines"]]
+        else:
+            items = body.get("line_items") or body.get("items") or []
+            if not isinstance(items, list) or not items:
                 raise ApiError("INVALID_ARGUMENT",
-                               "line_item 须含 item_id 与正整数 quantity",
-                               detail={"item": it})
-            lines.append({"product_code": code, "qty": qty})
+                               "须提供 line_items 或 cart_id",
+                               detail={"missing": "line_items/cart_id"})
+            lines = []
+            for it in items:
+                if not isinstance(it, dict):
+                    raise ApiError("INVALID_ARGUMENT", "line_item 须为对象")
+                code = str(it.get("item_id") or it.get("id") or "").strip()
+                qty = it.get("quantity")
+                if not code or not isinstance(qty, int) or qty < 1:
+                    raise ApiError("INVALID_ARGUMENT",
+                                   "line_item 须含 item_id 与正整数 quantity",
+                                   detail={"item": it})
+                lines.append({"product_code": code, "qty": qty})
         buyer = body.get("buyer") or {}
         ship_to = {"name": str(buyer.get("name") or "").strip(),
                    "phone": str(buyer.get("phone") or "").strip(),
@@ -602,6 +613,8 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         except TemplateError as exc:
             raise adapt_exception(exc) from exc
         view = _acp_session(d, out["order_ref"])
+        if cart_id:
+            _ACP_CARTS.pop((tenant, cart_id), None)   # 篮已转单，按规范无状态机
         if idem:
             _ORDER_IDEMPOTENCY["acp:" + idem] = view
         return view
@@ -610,7 +623,7 @@ def register_storefront_face(app: FastAPI, settings: Settings,
     async def acp_create_checkout(tenant: str, body: dict[str, Any],
                                   request: Request):
         _rate_check(request.client.host if request.client else "unknown")
-        return ok_shell(_acp_create(shop_context(tenant), body, request))
+        return ok_shell(_acp_create(shop_context(tenant), body, request, tenant))
 
     @app.get("/shop/{tenant}/acp/checkout_sessions/{session_id}")
     async def acp_get_checkout(tenant: str, session_id: str, request: Request):
@@ -629,8 +642,9 @@ def register_storefront_face(app: FastAPI, settings: Settings,
     ACP_TOOLS = [
         {"name": "create_checkout_session",
          "description": "Create a prepaid checkout session for this store.",
-         "inputSchema": {"type": "object", "required": ["line_items"],
+         "inputSchema": {"type": "object",
                          "properties": {
+                             "cart_id": {"type": "string"},
                              "line_items": {"type": "array", "items": {
                                  "type": "object",
                                  "required": ["item_id", "quantity"],
@@ -784,7 +798,7 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             args = params.get("arguments") or {}
             try:
                 if name == "create_checkout_session":
-                    view = _acp_create(d, args, request)
+                    view = _acp_create(d, args, request, tenant)
                 elif name == "get_checkout_session":
                     view = _acp_session(d, str(args.get("session_id") or ""))
                 elif name == "complete_checkout_session":
