@@ -171,6 +171,26 @@ def test_app_with_http_backend_full_approve_roundtrip():
     assert len(calls) == 1
 
 
+def test_replayed_approve_does_not_double_order():
+    agent, backend = _agent()
+    agent.handle({"threadId": "dup", "runId": "r0", "state": CTX})
+    iid = agui.interrupt_id_for("dup")
+    r1 = agent.handle({"threadId": "dup", "runId": "r1", "state": CTX,
+                       "resume": [{"interruptId": iid, "status": "approved"}]})
+    assert r1[-1]["outcome"]["type"] == "success" and len(backend.calls) == 1
+    # 同一 interrupt 再 resume 一次：不得重复下单
+    r2 = agent.handle({"threadId": "dup", "runId": "r2", "state": CTX,
+                       "resume": [{"interruptId": iid, "status": "approved"}]})
+    assert len(backend.calls) == 1
+    assert r2[-1]["outcome"]["result"].get("replayed") is True
+
+
+def test_health_endpoint():
+    client = TestClient(agui.build_agui_app(FakeBackend()))
+    r = client.get("/health")
+    assert r.status_code == 200 and r.json()["ok"] is True
+
+
 def _probe_module():
     import importlib.util
     from pathlib import Path
