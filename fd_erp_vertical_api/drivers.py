@@ -21,6 +21,7 @@ from typing import Any
 
 from fd_erp_vertical_templates.agriculture import AgricultureBook
 from fd_erp_vertical_templates.labor import LaborBook
+from fd_erp_vertical_templates.membership import MembershipBook
 from fd_erp_vertical_templates.fulfillment import (DemoLogisticsAdapter,
                                                    FulfillmentOrchestrator)
 from fd_erp_vertical_templates.freight import FreightStatementLane
@@ -104,6 +105,8 @@ class Drivers:
     agriculture: AgricultureBook
     #: 门店排班（deepen-restaurant-chain-template）：班次/排班/工时。
     labor: LaborBook
+    #: 会员与储值（deepen-restaurant-chain-template）：主数据/余额/积分。
+    membership: MembershipBook
     #: 口径册（成本/预算/资产/合并的管理口径唯一出处）：变更走确认车道。
     policy: PolicyBook
     #: 成本计价（对已确认事实重放；方法由口径选）。
@@ -203,6 +206,7 @@ def build_drivers(settings: Settings, kernel) -> Drivers:
     inventory = InventoryLane(settings.tenant_id, data_dir, kernel)
     agriculture = AgricultureBook(settings.tenant_id, data_dir)
     labor = LaborBook(settings.tenant_id, data_dir)
+    membership = MembershipBook(settings.tenant_id, data_dir)
     aftersales = AfterSalesOrchestrator(settings.tenant_id, data_dir, master,
                                         orders=orders, kernel=kernel,
                                         inventory=inventory)
@@ -298,6 +302,7 @@ def build_drivers(settings: Settings, kernel) -> Drivers:
                    invoices=invoices, procurement=procurement, trade=trade,
                    fulfillment=fulfillment, freight=freight,
                    inventory=inventory, agriculture=agriculture, labor=labor,
+                   membership=membership,
                    policy=policy, cost=cost, assets=assets,
                    budget=budget, invoice_receipts=invoice_receipts,
                    statements=statements, receivables=receivables,

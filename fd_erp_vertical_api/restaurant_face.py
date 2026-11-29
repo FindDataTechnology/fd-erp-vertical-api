@@ -73,6 +73,100 @@ def register_restaurant_face(app, settings, d: Drivers, auth: PagesetAuth) -> No
                              ctx: dict = Depends(route("restaurant.read"))):
         return ok_shell(_run(d.manufacturing.status, ref))
 
+    # ---- 会员与储值 ----
+
+    @app.post("/erp/restaurant/v1/members")
+    async def member_create(body: dict[str, Any],
+                            ctx: dict = Depends(route("restaurant.write"))):
+        return ok_shell(_run(d.membership.create_member,
+                             body.get("identifier"), name=body.get("name") or "",
+                             tier=body.get("tier") or "", by=ctx["staff"]))
+
+    @app.get("/erp/restaurant/v1/members")
+    async def member_list(ctx: dict = Depends(route("restaurant.read"))):
+        rows = _run(d.membership.members)
+        return list_shell(rows, offset=0, limit=len(rows) or 1,
+                          extra={"total": len(rows)})
+
+    @app.get("/erp/restaurant/v1/members/{ref}")
+    async def member_get(ref: str,
+                         ctx: dict = Depends(route("restaurant.read"))):
+        return ok_shell(_run(d.membership.member, ref))
+
+    @app.patch("/erp/restaurant/v1/members/{ref}")
+    async def member_revise(ref: str, body: dict[str, Any],
+                            ctx: dict = Depends(route("restaurant.write"))):
+        return ok_shell(_run(d.membership.revise_member, ref, body,
+                             by=ctx["staff"]))
+
+    @app.post("/erp/restaurant/v1/members/{ref}/void")
+    async def member_void(ref: str, body: dict[str, Any],
+                          ctx: dict = Depends(route("restaurant.write"))):
+        return ok_shell(_run(d.membership.void_member, ref,
+                             str(body.get("reason") or ""), by=ctx["staff"]))
+
+    @app.post("/erp/restaurant/v1/members/{ref}/stored-value")
+    async def stored_value(ref: str, body: dict[str, Any],
+                           ctx: dict = Depends(route("restaurant.write"))):
+        kind = str(body.get("kind") or "").strip()
+        if kind not in ("topup", "consume", "gift", "adjust"):
+            raise ApiError("INVALID_ARGUMENT",
+                           "kind 须为 topup/consume/gift/adjust")
+        if kind == "topup":
+            return ok_shell(_run(d.membership.topup, ref, body.get("amount"),
+                                 channel=body.get("channel") or "",
+                                 external_ref=body.get("external_ref") or "",
+                                 by=ctx["staff"]))
+        if kind == "consume":
+            return ok_shell(_run(d.membership.consume, ref, body.get("amount"),
+                                 note=body.get("note") or "", by=ctx["staff"]))
+        if kind == "gift":
+            return ok_shell(_run(d.membership.gift, ref, body.get("amount"),
+                                 note=body.get("note") or "", by=ctx["staff"]))
+        return ok_shell(_run(d.membership.adjust, ref, body.get("amount"),
+                             note=body.get("note") or "", by=ctx["staff"]))
+
+    @app.get("/erp/restaurant/v1/members/{ref}/stored-value")
+    async def stored_value_history(ref: str,
+                                   ctx: dict = Depends(route("restaurant.read"))):
+        return ok_shell(_run(d.membership.stored_history, ref))
+
+    @app.post("/erp/restaurant/v1/members/{ref}/points")
+    async def points_change(ref: str, body: dict[str, Any],
+                            ctx: dict = Depends(route("restaurant.write"))):
+        kind = str(body.get("kind") or "").strip()
+        if kind == "earned":
+            return ok_shell(_run(d.membership.earn_points, ref, body.get("points"),
+                                 reason=body.get("reason") or "",
+                                 source_ref=body.get("source_ref") or "",
+                                 by=ctx["staff"]))
+        if kind in ("redeemed", "expired"):
+            fn = (d.membership.redeem_points if kind == "redeemed"
+                  else d.membership.expire_points)
+            return ok_shell(_run(fn, ref, body.get("points"),
+                                 reason=body.get("reason") or "", by=ctx["staff"]))
+        raise ApiError("INVALID_ARGUMENT", "kind 须为 earned/redeemed/expired")
+
+    @app.get("/erp/restaurant/v1/members/{ref}/points")
+    async def points_history(ref: str,
+                             ctx: dict = Depends(route("restaurant.read"))):
+        return ok_shell(_run(d.membership.points_history, ref))
+
+    @app.post("/erp/restaurant/v1/points-rules")
+    async def points_rule_create(body: dict[str, Any],
+                                 ctx: dict = Depends(route("restaurant.write"))):
+        return ok_shell(_run(
+            d.membership.create_points_rule, body.get("name"), body.get("rate"),
+            effective_from=body.get("effective_from") or "",
+            effective_to=body.get("effective_to"),
+            source=body.get("source") or "", by=ctx["staff"]))
+
+    @app.get("/erp/restaurant/v1/points-rules")
+    async def points_rule_list(ctx: dict = Depends(route("restaurant.read"))):
+        rows = _run(d.membership.points_rules)
+        return list_shell(rows, offset=0, limit=len(rows) or 1,
+                          extra={"total": len(rows)})
+
     # ---- 排班（工时事实，不算薪）----
 
     @app.post("/erp/restaurant/v1/labor/shifts")

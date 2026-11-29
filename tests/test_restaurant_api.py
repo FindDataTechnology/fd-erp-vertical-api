@@ -80,3 +80,33 @@ def test_labor_shift_roster_and_hours(client):
     h = client.get("/erp/restaurant/v1/labor/hours?store=S1&from=2026-11-30&to=2026-11-30",
                    headers=H)
     assert h.status_code == 200 and h.json()["data"]["total_hours"] == 8.0
+
+
+def test_membership_stored_value_and_points(client):
+    m = client.post("/erp/restaurant/v1/members", headers=H,
+                    json={"identifier": "13800000000", "name": "张三"})
+    assert m.status_code == 200, m.text
+    ref = m.json()["data"]["ref"]
+    assert client.post("/erp/restaurant/v1/members", headers=H,
+                       json={"identifier": "13800000000"}).json()["data"]["duplicate"] is True
+    # 充值必须有外部流水
+    assert client.post(f"/erp/restaurant/v1/members/{ref}/stored-value", headers=H,
+                       json={"kind": "topup", "amount": "100"}).status_code == 400
+    top = client.post(f"/erp/restaurant/v1/members/{ref}/stored-value", headers=H,
+                      json={"kind": "topup", "amount": "100",
+                            "external_ref": "pay-1", "channel": "wechat"})
+    assert top.status_code == 200 and top.json()["data"]["balance"] == "100.00"
+    # 余额不足
+    assert client.post(f"/erp/restaurant/v1/members/{ref}/stored-value", headers=H,
+                       json={"kind": "consume", "amount": "150"}).status_code == 400
+    # 积分规则与核销
+    rule = client.post("/erp/restaurant/v1/points-rules", headers=H,
+                       json={"name": "标准", "rate": "1",
+                             "effective_from": "2026-01-01", "source": "policy:v1"})
+    assert rule.status_code == 200, rule.text
+    assert client.post(f"/erp/restaurant/v1/members/{ref}/points", headers=H,
+                       json={"kind": "earned", "points": "100",
+                             "reason": "消费"}).status_code == 200
+    out = client.post(f"/erp/restaurant/v1/members/{ref}/points", headers=H,
+                      json={"kind": "redeemed", "points": "40", "reason": "兑换"})
+    assert out.json()["data"]["balance"] == "60"
