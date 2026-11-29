@@ -223,6 +223,53 @@ def encode(events: list[dict], accept: str = "") -> tuple[str, str]:
 
 
 # --------------------------------------------------------------------------- #
+# AG-UI → 知语房间 overlay 帧（wire-agui-into-zhiyu-room 参考翻译器）
+# 房间消费四类：agent_start / agent_thinking / agent_delta / agent_done。
+# overlay 是 seq-less、不持久；审批另走持久消息（此处只把气泡开/关/吐字）。
+# --------------------------------------------------------------------------- #
+
+def agui_to_room_overlays(events: list[dict], member_id: str,
+                          display: str = "Agent") -> list[dict]:
+    frames: list[dict] = []
+    open_bubble = False
+    for e in events:
+        t = e.get("type")
+        if t == "RUN_STARTED":
+            frames.append({"type": "agent_start", "memberId": member_id,
+                           "display": display})
+            open_bubble = True
+        elif t == "TEXT_MESSAGE_CONTENT":
+            frames.append({"type": "agent_delta", "memberId": member_id,
+                           "delta": e.get("delta", "")})
+        elif t == "TOOL_CALL_START":
+            frames.append({"type": "agent_delta", "memberId": member_id,
+                           "delta": f"\n（调用 {e.get('toolCallName', '工具')}…）\n"})
+        elif t == "RUN_FINISHED":
+            outcome = e.get("outcome") or {}
+            if outcome.get("type") == "interrupt":
+                frames.append({"type": "agent_delta", "memberId": member_id,
+                               "delta": "\n（等待你审批后继续…）"})
+            if open_bubble:
+                frames.append({"type": "agent_done", "memberId": member_id})
+                open_bubble = False
+        elif t == "RUN_ERROR":
+            frames.append({"type": "agent_delta", "memberId": member_id,
+                           "delta": f"\n[错误] {e.get('message', '')}"})
+            if open_bubble:
+                frames.append({"type": "agent_done", "memberId": member_id})
+                open_bubble = False
+    # 不在此处兜底发 agent_done：进行中的 run 被用于「晚到收敛」重建，
+    # 提前关气泡会抹掉后续实时 delta。气泡由 RUN_FINISHED/RUN_ERROR 关。
+    return frames
+
+
+def room_overlay_chunks(frames: list[dict]) -> list[str]:
+    """房间 SSE 帧：event: overlay + data(JSON)。"""
+    return [f"event: overlay\ndata: {json.dumps(f, ensure_ascii=False)}\n\n"
+            for f in frames]
+
+
+# --------------------------------------------------------------------------- #
 # 生产 backend：走 HTTP 打 ERP 店面族交易端点（agent 无会话，用 Grant 头）
 # --------------------------------------------------------------------------- #
 
@@ -306,6 +353,29 @@ def build_agui_app(backend: TradeBackend, token: str | None = None):
                                 str(data.get("runId") or ""), str(exc))]
         content_type, chunks = encode_chunks(events, request.headers.get("accept", ""))
         return StreamingResponse(iter(chunks), media_type=content_type)
+
+    @app.post("/agui/room-overlay")
+    async def room_overlay(request: Request):
+        """参考桥：跑一次 propose，把 AG-UI 事件翻成知语房间 overlay 流。"""
+        if token and request.headers.get("authorization") != f"Bearer {token}":
+            return JSONResponse(status_code=401, content={"error": "unauthorized"})
+        try:
+            data = await request.json()
+        except Exception:  # noqa: BLE001
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        member_id = str(data.get("memberId") or "agui-agent")
+        display = str(data.get("display") or "AG-UI Agent")
+        try:
+            events = agent.handle({"threadId": data.get("threadId") or uuid.uuid4(),
+                                   "runId": data.get("runId") or uuid.uuid4(),
+                                   "state": data.get("state") or {}})
+        except Exception as exc:  # noqa: BLE001
+            events = [run_error("", "", str(exc))]
+        frames = agui_to_room_overlays(events, member_id, display)
+        return StreamingResponse(iter(room_overlay_chunks(frames)),
+                                 media_type="text/event-stream")
 
     return app
 
