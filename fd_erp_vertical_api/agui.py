@@ -402,6 +402,33 @@ def build_agui_app(backend: TradeBackend, token: str | None = None):
                           + json.dumps(approval, ensure_ascii=False) + "\n\n")
         return StreamingResponse(iter(chunks), media_type="text/event-stream")
 
+    @app.post("/agui/approve")
+    async def approve(request: Request):
+        """人审决定 → resume 新 run。供房间网关在 Inbox 批准/拒绝后调用。"""
+        if token and request.headers.get("authorization") != f"Bearer {token}":
+            return JSONResponse(status_code=401, content={"error": "unauthorized"})
+        try:
+            data = await request.json()
+        except Exception:  # noqa: BLE001
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        thread_id = str(data.get("threadId") or "")
+        interrupt_id = str(data.get("interruptId") or interrupt_id_for(thread_id))
+        approved = bool(data.get("approved"))
+        resume = [{"interruptId": interrupt_id,
+                   "status": "approved" if approved else "rejected"}]
+        try:
+            events = agent.handle({"threadId": thread_id,
+                                   "runId": data.get("runId") or uuid.uuid4(),
+                                   "parentRunId": data.get("parentRunId"),
+                                   "state": data.get("state") or {},
+                                   "resume": resume})
+        except Exception as exc:  # noqa: BLE001
+            events = [run_error(thread_id, "", str(exc))]
+        content_type, chunks = encode_chunks(events, request.headers.get("accept", ""))
+        return StreamingResponse(iter(chunks), media_type=content_type)
+
     return app
 
 

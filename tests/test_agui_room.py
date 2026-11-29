@@ -9,7 +9,11 @@ from fd_erp_vertical_api import agui
 
 
 class FakeBackend:
+    def __init__(self):
+        self.calls = []
+
     def accept_quote(self, **kw):
+        self.calls.append(kw)
         return {"order_ref": "SO-ROOM-1", "amount_total": "960"}
 
 
@@ -97,3 +101,47 @@ def test_room_overlay_emits_approval_event_separate_from_overlay():
     payload = json.loads(blob.split("data: ", 1)[1].split("\n\n", 1)[0])
     assert payload["state"] == "pending" and payload["interruptId"]
 
+
+
+def _datas(resp):
+    out = []
+    for line in resp.text.splitlines():
+        s = line.strip()
+        if s.startswith("data:"):
+            s = s[5:].strip()
+        if not s:
+            continue
+        try:
+            out.append(json.loads(s))
+        except json.JSONDecodeError:
+            continue
+    return out
+
+
+def test_approve_endpoint_resumes_and_orders_once():
+    backend = FakeBackend()
+    client = TestClient(agui.build_agui_app(backend))
+    client.post("/agui/agent", json={"threadId": "t", "runId": "r", "state": CTX})
+    r = client.post("/agui/approve", json={"threadId": "t", "approved": True, "state": CTX})
+    assert r.status_code == 200
+    assert _datas(r)[-1]["outcome"]["type"] == "success"
+    assert len(backend.calls) == 1
+
+
+def test_approve_reject_makes_no_order():
+    backend = FakeBackend()
+    client = TestClient(agui.build_agui_app(backend))
+    client.post("/agui/agent", json={"threadId": "t2", "runId": "r", "state": CTX})
+    r = client.post("/agui/approve", json={"threadId": "t2", "approved": False, "state": CTX})
+    assert _datas(r)[-1]["outcome"]["result"] == {"accepted": False}
+    assert backend.calls == []
+
+
+def test_approve_replay_no_double_order():
+    backend = FakeBackend()
+    client = TestClient(agui.build_agui_app(backend))
+    client.post("/agui/agent", json={"threadId": "t3", "runId": "r", "state": CTX})
+    client.post("/agui/approve", json={"threadId": "t3", "approved": True, "state": CTX})
+    r2 = client.post("/agui/approve", json={"threadId": "t3", "approved": True, "state": CTX})
+    assert _datas(r2)[-1]["outcome"]["result"].get("replayed") is True
+    assert len(backend.calls) == 1
