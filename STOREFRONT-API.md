@@ -111,6 +111,7 @@ complete（seller-backed：只回付款指引，不到账）。
 | POST | `/shop/{tenant}/acp/checkout_sessions` | 无（匿名，同店面下单） | 匿名 |
 | GET | `/shop/{tenant}/acp/checkout_sessions/{session_id}` | 无（凭不透明会话号） | 匿名 |
 | POST | `/shop/{tenant}/acp/checkout_sessions/{session_id}/complete` | 无（seller-backed） | 匿名 |
+| GET | `/shop/{tenant}/acp` | 无（单店发现文档） | 匿名 |
 | POST | `/shop/{tenant}/acp/mcp` | 无（JSON-RPC：initialize/tools/list/tools/call） | 匿名 |
 
 - 发现文档 `/.well-known/acp.json`：`protocol` + `api_base_url` + `transports=[rest,mcp]` +

@@ -636,3 +636,11 @@ def test_acp_mcp_subset(shop):
     bad_method = client.post(f"/shop/{TENANT}/acp/mcp",
                              json={"jsonrpc": "2.0", "id": 5, "method": "nope"}).json()
     assert bad_method["error"]["code"] == -32601
+
+
+def test_acp_store_discovery(shop):
+    client, *_ = shop
+    got = client.get(f"/shop/{TENANT}/acp").json()["data"]
+    assert got["seller"]["id"] == TENANT
+    assert got["api_base_url"].endswith(f"/shop-api/shop/{TENANT}/acp")
+    assert got["capabilities"]["services"] == ["checkout"]

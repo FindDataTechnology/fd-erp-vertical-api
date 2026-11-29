@@ -68,6 +68,7 @@ SHOP_PATHS: dict[str, str] = {
     "/shop/{tenant}/acp/checkout_sessions": "ACP 建结账会话（匿名；服务端取价建预付单）",
     "/shop/{tenant}/acp/checkout_sessions/{session_id}": "ACP 查结账会话（只读订单事实）",
     "/shop/{tenant}/acp/checkout_sessions/{session_id}/complete": "ACP seller-backed complete（只回付款指引，不到账）",
+    "/shop/{tenant}/acp": "单店 ACP 发现文档（多店同主机时用；域级文档只代表默认店）",
     "/shop/{tenant}/acp/mcp": "ACP MCP 绑定（JSON-RPC：initialize/tools/list/tools/call）",
     "/shop/{tenant}/orders/{order_ref}/payment": "商家侧到账登记（要商家身份，买家不可达）",
     # 在线收款（establish-ai-native-ecommerce-stack 0.13）：商家自有 PayPal，买家凭

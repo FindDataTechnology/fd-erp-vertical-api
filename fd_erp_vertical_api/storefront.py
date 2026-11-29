@@ -644,6 +644,23 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             err["data"] = data
         return {"jsonrpc": "2.0", "id": rid, "error": err}
 
+    @app.get("/shop/{tenant}/acp")
+    async def acp_store_discovery(tenant: str, request: Request):
+        """单店发现（域级发现只代表默认店；多店同主机时用这个）。"""
+        _rate_check(request.client.host if request.client else "unknown")
+        shop_context(tenant)
+        base = settings.public_base_url.rstrip("/")
+        return ok_shell({
+            "protocol": {"name": "acp", "version": ACP_API_VERSION,
+                         "supported_versions": [ACP_API_VERSION]},
+            "seller": {"id": tenant,
+                       "name": (settings.storefront_title or tenant)},
+            "api_base_url": f"{base}/shop-api/shop/{tenant}/acp",
+            "transports": ["rest", "mcp"],
+            "capabilities": {"services": ["checkout"],
+                             "supported_currencies": [settings.base_currency]},
+        })
+
     @app.post("/shop/{tenant}/acp/mcp")
     async def acp_mcp(tenant: str, body: dict[str, Any], request: Request):
         _rate_check(request.client.host if request.client else "unknown")
