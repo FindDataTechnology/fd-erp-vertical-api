@@ -332,7 +332,7 @@ def create_app(settings: Settings, kernel=None, *,
         return JSONResponse({
             "protocol": {"name": "acp", "version": ACP_API_VERSION,
                          "supported_versions": [ACP_API_VERSION]},
-            "api_base_url": f"{base}/shop/{settings.tenant_id}/acp",
+            "api_base_url": f"{base}/shop-api/shop/{settings.tenant_id}/acp",
             "transports": ["rest", "mcp"],
             "capabilities": {
                 "services": ["checkout"],
