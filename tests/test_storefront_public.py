@@ -703,3 +703,43 @@ def test_acp_checkout_from_cart(shop):
                           json={"buyer": {"name": "x", "phone": "1"}})
     assert missing.status_code == 400
     assert "line_items/cart_id" in missing.json()["error"]["detail"]["missing"]
+
+
+def test_acp_cancel_unpaid_session(shop):
+    client, *_ = shop
+    made = client.post(f"/shop/{TENANT}/acp/checkout_sessions",
+                       json={"line_items": [{"item_id": "SKU-001", "quantity": 1}],
+                             "buyer": {"name": "取消", "phone": "13800000011"}})
+    sid = made.json()["data"]["id"]
+    res = client.post(f"/shop/{TENANT}/acp/checkout_sessions/{sid}/cancel",
+                      json={"reason": "买错了"})
+    assert res.status_code == 200, res.text
+    assert res.json()["data"]["status"] == "canceled"
+    again = client.post(f"/shop/{TENANT}/acp/checkout_sessions/{sid}/cancel")
+    assert again.status_code == 200 and again.json()["data"]["status"] == "canceled"
+
+
+def test_cancel_paid_session_is_conflict(shop):
+    client, *_ = shop
+    made = client.post(f"/shop/{TENANT}/acp/checkout_sessions",
+                       json={"line_items": [{"item_id": "SKU-001", "quantity": 1}],
+                             "buyer": {"name": "已付", "phone": "13800000012"}})
+    view = made.json()["data"]
+    sid = view["id"]
+    client.post(f"/shop/{TENANT}/merchant/orders/{sid}/payment",
+                json={"amount": view["totals"][-1]["amount"] / 100,
+                      "proofRef": "bank-cancel"}, headers=MERCHANT_H)
+    res = client.post(f"/shop/{TENANT}/acp/checkout_sessions/{sid}/cancel")
+    assert res.status_code == 409
+
+
+def test_merchant_cancel_route(shop):
+    client, *_ = shop
+    made = client.post(f"/shop/{TENANT}/acp/checkout_sessions",
+                       json={"line_items": [{"item_id": "SKU-001", "quantity": 1}],
+                             "buyer": {"name": "商家取消", "phone": "13800000013"}})
+    sid = made.json()["data"]["id"]
+    assert client.post(f"/shop/{TENANT}/merchant/orders/{sid}/cancel").status_code == 401
+    ok = client.post(f"/shop/{TENANT}/merchant/orders/{sid}/cancel",
+                     json={"reason": "缺货"}, headers=MERCHANT_H)
+    assert ok.status_code == 200 and ok.json()["data"]["status"] == "cancelled"

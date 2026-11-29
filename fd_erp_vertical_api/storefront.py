@@ -550,9 +550,11 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         messages = [] if paid else [{"type": "info",
                                      "text": (_payment_payload() or {}).get(
                                          "instructions") or "请按商家指引付款"}]
+        canceled = ev.get("status") == "cancelled"
         return {
             "id": order_ref,
-            "status": "completed" if paid else "ready_for_payment",
+            "status": ("canceled" if canceled
+                       else "completed" if paid else "ready_for_payment"),
             "currency": currency,
             "line_items": lines,
             "totals": [{"type": "subtotal", "amount": int(round(float(amount or 0) * 100))},
@@ -636,6 +638,32 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         _rate_check(request.client.host if request.client else "unknown")
         # seller-backed：不写到账，只回付款指引（到账仍由商家凭据登记）
         return ok_shell(_acp_session(shop_context(tenant), session_id))
+
+    @app.post("/shop/{tenant}/acp/checkout_sessions/{session_id}/cancel")
+    async def acp_cancel_checkout(tenant: str, session_id: str,
+                                  request: Request,
+                                  body: dict[str, Any] | None = None):
+        _rate_check(request.client.host if request.client else "unknown")
+        d = shop_context(tenant)
+        reason = str((body or {}).get("reason") or "acp_cancel")
+        try:
+            d.orders.cancel_prepaid_order(session_id, reason, requested_by="acp")
+        except TemplateError as exc:
+            raise adapt_exception(exc) from exc
+        return ok_shell(_acp_session(d, session_id))
+
+    @app.post("/shop/{tenant}/merchant/orders/{order_ref}/cancel")
+    async def shop_merchant_cancel(tenant: str, order_ref: str, request: Request,
+                                   body: dict[str, Any] | None = None):
+        _require_merchant(request)
+        d = shop_context(tenant)
+        reason = str((body or {}).get("reason") or "merchant_cancel")
+        try:
+            out = d.orders.cancel_prepaid_order(order_ref, reason,
+                                                requested_by="merchant")
+        except TemplateError as exc:
+            raise adapt_exception(exc) from exc
+        return ok_shell(out)
 
     # ---- ACP MCP 绑定（JSON-RPC 子集：initialize / tools/list / tools/call）----
 

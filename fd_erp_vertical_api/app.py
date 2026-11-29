@@ -73,6 +73,7 @@ SHOP_PATHS: dict[str, str] = {
     "/shop/{tenant}/acp/carts": "ACP 建购物车（匿名；只存商品与数量，金额服务端取价）",
     "/shop/{tenant}/acp/carts/{cart_id}": "ACP 读/改购物车",
     "/shop/{tenant}/acp/carts/{cart_id}/cancel": "ACP 取消购物车",
+    "/shop/{tenant}/acp/checkout_sessions/{session_id}/cancel": "ACP 取消未付款会话（仅留痕，不退款）",
     "/shop/{tenant}/acp/mcp": "ACP MCP 绑定（JSON-RPC：initialize/tools/list/tools/call）",
     "/shop/{tenant}/orders/{order_ref}/payment": "商家侧到账登记（要商家身份，买家不可达）",
     # 在线收款（establish-ai-native-ecommerce-stack 0.13）：商家自有 PayPal，买家凭
