@@ -1,0 +1,19 @@
+name: agui-pilot-test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # 只装 AG-UI 试点所需的最小组件（该仓其他用例要真库，这里 --noconftest 避开）
+      - run: pip install "fastapi>=0.110" "uvicorn>=0.29" "httpx>=0.27" "pytest>=8"
+      - name: AG-UI contract + interrupt/idempotency tests
+        run: PYTHONPATH=. pytest --noconftest tests/test_agui.py -q
