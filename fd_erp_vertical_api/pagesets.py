@@ -48,6 +48,8 @@ INTERNAL_PAGESET_KEYS: tuple[str, ...] = (
     # 农业溯源（add-agriculture-traceability-vertical）：行业后台面，
     # 走内部页集（不进客户端载荷），避免改 paas 的封闭 key 集合。
     "agriculture.admin",
+    # 餐饮/中央厨房（deepen-restaurant-chain-template）：内部运营面
+    "restaurant.admin",
 )
 
 #: 契约锚：与 paas 客户端 `KNOWN_KEYS` **一字不差**（`tests/test_authz_contract.py` 逐项对拍）。
@@ -99,6 +101,9 @@ INTERNAL_GRANTS: frozenset[str] = frozenset({
     # 农业溯源（agriculture.admin）：看/写台账与导出
     "agri.read",
     "agri.write",
+    # 餐饮/中央厨房（restaurant.admin）：配方/工单/采购匹配
+    "restaurant.read",
+    "restaurant.write",
 })
 
 #: 服务端实际接受的全部 grant 码（契约锚 + 内部）；授权配置按这一层收敛。
