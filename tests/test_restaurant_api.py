@@ -110,3 +110,12 @@ def test_membership_stored_value_and_points(client):
     out = client.post(f"/erp/restaurant/v1/members/{ref}/points", headers=H,
                       json={"kind": "redeemed", "points": "40", "reason": "兑换"})
     assert out.json()["data"]["balance"] == "60"
+
+
+def test_no_payment_payroll_or_withdrawal_surfaces(client):
+    """红线：餐饮面没有付款/算薪/提现路由。"""
+    for path in ("/erp/restaurant/v1/procurement/PO-1/pay",
+                 "/erp/restaurant/v1/labor/payroll",
+                 "/erp/restaurant/v1/members/MEM-1/withdraw"):
+        r = client.post(path, headers=H, json={})
+        assert r.status_code == 404, (path, r.status_code)
