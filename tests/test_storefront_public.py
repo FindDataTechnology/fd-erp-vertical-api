@@ -777,3 +777,29 @@ def test_acp_update_session_reprices(shop):
     again = client.post(f"/shop/{TENANT}/acp/checkout_sessions/{sid}",
                         json={"line_items": [{"item_id": "SKU-001", "quantity": 1}]})
     assert again.status_code == 409
+
+
+def test_refund_fact_route(shop):
+    client, *_ = shop
+    made = client.post(f"/shop/{TENANT}/acp/checkout_sessions",
+                       json={"line_items": [{"item_id": "SKU-001", "quantity": 1}],
+                             "buyer": {"name": "退款", "phone": "13800000041"}})
+    view = made.json()["data"]
+    sid = view["id"]
+    amount = view["totals"][-1]["amount"] / 100
+    assert client.post(f"/shop/{TENANT}/merchant/orders/{sid}/refund",
+                       json={"amount": "1", "proofRef": "x"}).status_code == 401
+    # 未到账不可退
+    early = client.post(f"/shop/{TENANT}/merchant/orders/{sid}/refund",
+                        json={"amount": "1", "proofRef": "x"}, headers=MERCHANT_H)
+    assert early.status_code == 409
+    client.post(f"/shop/{TENANT}/merchant/orders/{sid}/payment",
+                json={"amount": str(amount), "proofRef": "bank-refund"},
+                headers=MERCHANT_H)
+    ok = client.post(f"/shop/{TENANT}/merchant/orders/{sid}/refund",
+                     json={"amount": "20", "proofRef": "rf-1",
+                           "idempotencyKey": "rf-1"}, headers=MERCHANT_H)
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["data"]["requires_posting"] is False
+    got = client.get(f"/shop/{TENANT}/orders/{sid}").json()["data"]
+    assert got["refunded_total"] == "20"

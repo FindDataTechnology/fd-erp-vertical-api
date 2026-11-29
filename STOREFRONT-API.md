@@ -121,10 +121,13 @@ complete（seller-backed：只回付款指引，不到账）。
 | POST | `/shop/{tenant}/acp/carts/{cart_id}/cancel` | 无（取消并返回最终态） | 匿名 |
 | POST | `/shop/{tenant}/acp/checkout_sessions/{session_id}/cancel` | 无（仅取消未付款单） | 匿名 |
 | POST | `/shop/{tenant}/merchant/orders/{order_ref}/cancel` | 商家令牌 | 商家 |
+| POST | `/shop/{tenant}/merchant/orders/{order_ref}/refund` | 商家令牌 | 商家 |
 | POST | `/shop/{tenant}/acp/mcp` | 无（JSON-RPC：initialize/tools/list/tools/call） | 匿名 |
 
 - 发现文档 `/.well-known/acp.json`：`protocol` + `api_base_url` + `transports=[rest,mcp]` +
   `capabilities.services=["checkout","carts"]`；feed/update/cancel checkout 仍未实现、不声明。
+- **退款事实**：`POST /merchant/orders/{ref}/refund` 只登记「钱已线下退回」的事实
+  （须已到账、须凭据引用、累计不得超过到账金额、幂等）；**不发起退款、不落分录**。
 - **取消**：`POST .../cancel` 只取消**未到账且未确认**的预付单（仅留痕，不调信用、不退款）；
   已到账/已确认 → 409。
 - **本店扩展**：`POST /acp/checkout_sessions` 接受 `cart_id`（替代 line_items）——读该篮的行、

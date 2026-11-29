@@ -134,6 +134,15 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                            "商家动作需有效的商家令牌（X-ERP-Merchant-Token）",
                            detail={"missing": "X-ERP-Merchant-Token"})
 
+    def _refunded_total(events: list[dict[str, Any]], order_ref: str) -> str:
+        total = 0.0
+        for e in events:
+            if e.get("record") == "refund_recorded" \
+                    and e.get("order_ref") == order_ref \
+                    and e.get("status") == "accepted":
+                total += float((e.get("payload") or {}).get("amount") or 0)
+        return f"{total:.2f}".rstrip("0").rstrip(".") if total else "0"
+
     def _retail_price(d: Drivers, code: str, day: str) -> dict[str, Any] | None:
         """零售取价：无可售零售价返回 None（调用方据此排除该商品）。"""
         channel = settings.retail_channel
@@ -329,6 +338,7 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             "currency": payload.get("currency"),
             "lines": payload.get("lines") or [],
             "payment_state": "received" if payments else "awaiting_payment",
+            "refunded_total": _refunded_total(d.orders._events(), order_ref),
             "shipped_to": {"name": (payload.get("ship_to") or {}).get("name")},
         })
 
@@ -582,6 +592,7 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                        {"type": "total", "amount": int(round(float(amount or 0) * 100))}],
             "messages": messages,
             "payment": _acp_payment_handler(),
+            "refunded_total": _refunded_total(d.orders._events(), order_ref),
         }
 
     def _acp_create(d: Drivers, body: dict[str, Any],
@@ -913,6 +924,25 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                 {"type": "text", "text": json.dumps(view, ensure_ascii=False)}],
                 "structuredContent": view})
         return _rpc_error(rid, -32601, f"method not found: {method}")
+
+    @app.post("/shop/{tenant}/merchant/orders/{order_ref}/refund")
+    async def shop_merchant_refund(tenant: str, order_ref: str, request: Request,
+                                   body: dict[str, Any] | None = None):
+        """登记「退款已发生」事实（线下退回；平台不经手资金、不落分录）。"""
+        _require_merchant(request)
+        d = shop_context(tenant)
+        body = body or {}
+        try:
+            out = d.orders.record_refund(
+                order_ref,
+                amount=str(body.get("amount") or ""),
+                currency=str(body.get("currency") or settings.base_currency),
+                proof_ref=str(body.get("proofRef") or ""),
+                idempotency_key=body.get("idempotencyKey") or None,
+                recorded_by=str(body.get("recordedBy") or "merchant"))
+        except TemplateError as exc:
+            raise adapt_exception(exc) from exc
+        return ok_shell(out)
 
     # 商家自有 PayPal（paypal.create_order / capture_order，经连接器运行时）：
     # 钱进商家授权的 PayPal 账户，平台不经手资金。买家侧凭不透明单号发起——
