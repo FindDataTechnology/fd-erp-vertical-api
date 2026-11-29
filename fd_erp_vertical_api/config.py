@@ -66,6 +66,14 @@ class Settings:
     #: 店面只出「该渠道可见 + 已上架 + 有零售价」的商品；为空 ⇒ 店面关闭（读面一律
     #: 返回空集合，而不是回落成全量商品可见——那会把 B2B 货架直接公开出去）。
     retail_channel: str | None = None
+    #: 商家动作令牌（change: close-the-storefront-loop D1）。店面商家路由（到账登记/
+    #: 订单列表/履约确认）要求 `X-ERP-Merchant-Token` 与此值相等。未配置 ⇒ 商家路由
+    #: fail-closed（503），**不回落到公开路径里的租户标识**——那正是被堵的洞。
+    merchant_token: str | None = field(default=None, repr=False)
+    #: 店面收款指引（投影自租户清单 settlement/payee，change: close-the-storefront-loop
+    #: D4）。两者都缺 ⇒ 付款指引如实 NOT_WIRED，不造默认收款账户。
+    storefront_settlement: str | None = None
+    storefront_payee: str | None = None
     #: 信用占用失效时点上限（天），与内核同口径（change: close-orphan-credit-reservations）。
     #: 内核缺该字段时自己回退到同一默认值；这里显式声明是为了让部署侧可配。
     credit_reservation_max_days: int = 90
@@ -92,6 +100,9 @@ class Settings:
             finance_staff_file=_env("ERP_FINANCE_STAFF_FILE"),
             wms_snapshot_file=_env("ERP_WMS_SNAPSHOT_FILE"),
             retail_channel=_env("ERP_RETAIL_CHANNEL"),
+            merchant_token=_env("ERP_MERCHANT_TOKEN"),
+            storefront_settlement=_env("ERP_STOREFRONT_SETTLEMENT"),
+            storefront_payee=_env("ERP_STOREFRONT_PAYEE"),
             credit_reservation_max_days=_int_env("ERP_CREDIT_RESERVATION_MAX_DAYS", 90),
             cn_chart=_env("ERP_CN_CHART", "accounts-small.json")
             or "accounts-small.json",

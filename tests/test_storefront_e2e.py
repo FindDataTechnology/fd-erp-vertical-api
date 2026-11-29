@@ -19,10 +19,22 @@ import pytest
 @pytest.fixture()
 def shop(reset_db, tmp_path, dsn):
     """店面客户端：零售渠道已配，主数据与零售价种子就位。"""
-    from tests.conftest import _make_app
+    import dataclasses
 
-    client = _make_app(tmp_path, dsn, pageset_json=None)
-    client._settings.retail_channel = "retail-online"
+    from fastapi.testclient import TestClient
+
+    from fd_erp_vertical_api.app import create_app
+    from fd_erp_vertical_api.cart import CartStore
+    from fd_erp_vertical_api.kernel_client import InProcessKernelClient
+    from tests.conftest import _make_settings
+
+    settings = dataclasses.replace(
+        _make_settings(tmp_path, dsn), retail_channel="retail-online",
+        merchant_token="e2e-merchant-token",
+        storefront_settlement="offline_transfer",
+        storefront_payee="示例银行 6222-e2e")
+    client = TestClient(create_app(settings, InProcessKernelClient(settings),
+                                   cart_store=CartStore()))
     master = client.app.state.drivers.master
     pricing = client.app.state.drivers.pricing
 
@@ -53,7 +65,8 @@ def shop(reset_db, tmp_path, dsn):
 
 
 SHIP = {"name": "收货甲", "phone": "13800000001", "address": "示例地址"}
-TENANT = "api-e2e"
+TENANT = "api_e2e"
+MERCHANT_H = {"X-ERP-Merchant-Token": "e2e-merchant-token"}
 
 
 def test_full_storefront_chain(shop):
@@ -110,14 +123,14 @@ def test_full_storefront_chain(shop):
     # ── 6. 商家登记到账（钱进商家账户，平台只记事实）──
     paid = client.post(f"/shop/{TENANT}/orders/{ref}/payment",
                        json={"amount": "25", "proofRef": "bank-e2e-1"},
-                       headers={"X-ERP-Tenant": TENANT})
+                       headers=MERCHANT_H)
     assert paid.status_code == 200, paid.text
     assert paid.json()["data"]["requires_posting"] is False
 
     # ── 6b. 幂等：重复登记不新增事实 ──
     dup = client.post(f"/shop/{TENANT}/orders/{ref}/payment",
                       json={"amount": "25", "proofRef": "bank-e2e-1"},
-                      headers={"X-ERP-Tenant": TENANT})
+                      headers=MERCHANT_H)
     assert dup.json()["data"]["duplicate"] is True
     payment_count = sum(1 for e in orders_driver._events()
                         if e.get("record") == "payment_received"

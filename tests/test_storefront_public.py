@@ -20,8 +20,11 @@ from fd_erp_vertical_api.app import create_app
 from fd_erp_vertical_api.cart import CartStore
 from fd_erp_vertical_api.config import Settings
 
-TENANT = "api-e2e"
+TENANT = "api_e2e"
 CHANNEL = "retail-online"
+MERCHANT_TOKEN = "test-merchant-token"
+MERCHANT_H = {"X-ERP-Merchant-Token": MERCHANT_TOKEN,
+              "X-ERP-Tenant": "api_e2e"}
 RETAIL_DAY = {"valid_from": "2026-01-01", "valid_to": "2099-12-31"}
 
 
@@ -36,7 +39,10 @@ def _retail_rule(*, product="*", channel="*", price="99.00"):
 def shop(tmp_path):
     """店面客户端 + 主数据种子。返回 (client, master, pricing)。"""
     settings = Settings(tenant_id=TENANT, data_dir=str(tmp_path / "data"),
-                        retail_channel=CHANNEL)
+                        retail_channel=CHANNEL,
+                        merchant_token=MERCHANT_TOKEN,
+                        storefront_settlement="offline_transfer",
+                        storefront_payee="示例银行 6222-0000-1111")
     client = TestClient(create_app(settings, cart_store=CartStore()))
     master = client.app.state.drivers.master
     pricing = client.app.state.drivers.pricing
@@ -114,8 +120,8 @@ def test_detail_ok_and_no_internal_caliber(shop):
 
 def test_cross_tenant_is_404(shop):
     client, *_ = shop
-    assert _get(client, "/shop/intruder-tenant/products").status_code == 404
-    assert _get(client, "/shop/intruder-tenant/products/SKU-001").status_code == 404
+    assert _get(client, "/shop/intruder_tenant/products").status_code == 404
+    assert _get(client, "/shop/intruder_tenant/products/SKU-001").status_code == 404
 
 
 def test_store_closed_when_retail_channel_unset(shop):
@@ -131,12 +137,12 @@ def test_store_closed_when_retail_channel_unset(shop):
 def test_shop_paths_are_an_explicit_list_not_a_prefix(shop):
     """身份闸只对登记过的店面路径让行；`/shop/` 下的其他路径仍要租户头。"""
     from fd_erp_vertical_api.app import SHOP_RE
-    assert SHOP_RE.match("/shop/api-e2e/products")
-    assert SHOP_RE.match("/shop/api-e2e/products/SKU-001")
-    assert SHOP_RE.match("/shop/api-e2e/orders")
-    assert SHOP_RE.match("/shop/api-e2e/orders/SO-1")
-    assert not SHOP_RE.match("/shop/api-e2e/anything-else")   # 未登记 → 仍过租户闸
-    assert not SHOP_RE.match("/shop/api-e2e/orders/SO-1/refund")  # 未登记的子路径同理
+    assert SHOP_RE.match("/shop/api_e2e/products")
+    assert SHOP_RE.match("/shop/api_e2e/products/SKU-001")
+    assert SHOP_RE.match("/shop/api_e2e/orders")
+    assert SHOP_RE.match("/shop/api_e2e/orders/SO-1")
+    assert not SHOP_RE.match("/shop/api_e2e/anything-else")   # 未登记 → 仍过租户闸
+    assert not SHOP_RE.match("/shop/api_e2e/orders/SO-1/refund")  # 未登记的子路径同理
 
 
 # ---- 0.5 缓存与枚举面 ----
@@ -185,10 +191,10 @@ def test_no_id_enumeration_beyond_public_catalog(shop):
 
 def test_cross_tenant_body_does_not_echo_tenant(shop):
     client, *_ = shop
-    r = _get(client, "/shop/intruder-tenant/products/SKU-001")
+    r = _get(client, "/shop/intruder_tenant/products/SKU-001")
     assert r.status_code == 404
     # 不回显请求里的租户标识——越域探测拿不到「这个租户存在/不存在」的区分
-    assert "intruder-tenant" not in json.dumps(r.json(), ensure_ascii=False)
+    assert "intruder_tenant" not in json.dumps(r.json(), ensure_ascii=False)
 
 
 def test_rate_limit_returns_429_with_retryable_code(shop, monkeypatch):
@@ -289,11 +295,21 @@ def test_b2b_order_not_visible_via_storefront(shop):
 
 
 def test_payment_requires_merchant_identity(shop):
-    """到账登记要商家身份：匿名请求不可达。"""
+    """到账登记要商家身份：匿名请求与「只带租户头」都不可达（D1 被堵的洞）。"""
     client, *_ = shop
-    r = client.post("/shop/api-e2e/orders/SO-1/payment",
+    r = client.post("/shop/api_e2e/orders/SO-1/payment",
                     json={"amount": "99", "proofRef": "x"}, headers={})
     assert r.status_code == 401
+    # 租户名就在公开路径里：把它复制进请求头不构成授权
+    r2 = client.post(f"/shop/{TENANT}/orders/SO-1/payment",
+                     json={"amount": "99", "proofRef": "x"},
+                     headers={"X-ERP-Tenant": TENANT})
+    assert r2.status_code == 401
+    # 格式正确但错误的令牌同样拒绝
+    r3 = client.post(f"/shop/{TENANT}/orders/SO-1/payment",
+                     json={"amount": "99", "proofRef": "x"},
+                     headers={"X-ERP-Merchant-Token": "wrong"})
+    assert r3.status_code == 401
 
 
 def test_payment_then_confirm_gate(shop):
@@ -312,7 +328,7 @@ def test_payment_then_confirm_gate(shop):
         orders.confirm_order(req_id)
     assert "尚未到账" in ei.value.message
 
-    h = {"X-ERP-Tenant": TENANT}
+    h = MERCHANT_H
     ok = client.post(f"/shop/{TENANT}/orders/{ref}/payment",
                      json={"amount": "99", "proofRef": "bank-1"}, headers=h)
     assert ok.status_code == 200, ok.text
@@ -344,3 +360,92 @@ def test_budget_exhausted_maps_to_422_not_500(shop):
     assert err["code"] == "BUDGET_EXHAUSTED"
     assert err["detail"]["order_total"]
     assert err["detail"]["remaining"]
+
+
+def test_merchant_orders_list_and_confirm_route(shop):
+    """商家面：列表能看到新单；未到账确认 409；到账后确认成功且重复确认幂等。"""
+    client, *_ = shop
+    created = client.post(f"/shop/{TENANT}/orders",
+                          json={"lines": [{"productId": "SKU-001", "qty": 1}],
+                                "shipTo": SHIP}, headers={}).json()["data"]
+    ref = created["order_ref"]
+
+    listed = client.get(f"/shop/{TENANT}/merchant/orders", headers=MERCHANT_H)
+    assert listed.status_code == 200, listed.text
+    row = next(r for r in listed.json()["data"] if r["order_ref"] == ref)
+    assert row["payment_state"] == "awaiting_payment"
+    assert row["fulfillment_state"] == "unfulfilled"
+    # 字段裁剪：不含买家电话与地址全文
+    assert "13800000001" not in listed.text and SHIP["address"] not in listed.text
+
+    # 未到账确认：409 WORKFLOW_STATE（确认即放货）
+    blocked = client.post(f"/shop/{TENANT}/merchant/orders/{ref}/confirm",
+                          headers=MERCHANT_H)
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json()["error"]["code"] == "WORKFLOW_STATE"
+
+    paid = client.post(f"/shop/{TENANT}/merchant/orders/{ref}/payment",
+                       json={"amount": created["amount_total"],
+                             "proofRef": "bank-m1"}, headers=MERCHANT_H)
+    assert paid.status_code == 200, paid.text
+
+    ok = client.post(f"/shop/{TENANT}/merchant/orders/{ref}/confirm",
+                     headers=MERCHANT_H)
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["data"]["status"] == "confirmed"
+    assert ok.json()["data"]["handoff_ref"].startswith("FH-")
+
+    again = client.post(f"/shop/{TENANT}/merchant/orders/{ref}/confirm",
+                        headers=MERCHANT_H)
+    assert again.status_code == 200
+    assert again.json()["data"]["duplicate"] is True
+    assert again.json()["data"]["handoff_ref"] == ok.json()["data"]["handoff_ref"]
+
+    after = client.get(f"/shop/{TENANT}/merchant/orders", headers=MERCHANT_H)
+    row2 = next(r for r in after.json()["data"] if r["order_ref"] == ref)
+    assert row2["payment_state"] == "received"
+    assert row2["fulfillment_state"] == "handed_off"
+
+
+def test_merchant_routes_require_token_and_tenant_header(shop):
+    """商家路由两道闸：无令牌 401；不带租户头也过不了全局租户闸。"""
+    client, *_ = shop
+    assert client.get(f"/shop/{TENANT}/merchant/orders").status_code == 401
+    r = client.get(f"/shop/{TENANT}/merchant/orders",
+                   headers={"X-ERP-Merchant-Token": MERCHANT_TOKEN})  # 无租户头
+    assert r.status_code == 401
+
+
+def test_payment_instructions_anonymous(shop):
+    """付款指引匿名可读，来自租户声明；不含内部字段。"""
+    client, *_ = shop
+    got = client.get(f"/shop/{TENANT}/payment-instructions", headers={})
+    assert got.status_code == 200, got.text
+    data = got.json()["data"]
+    assert data["settlement"] == "offline_transfer"
+    assert data["payee"]
+    assert "转账备注" in data["instructions"]
+    assert "data_dir" not in got.text
+
+
+def test_payment_instructions_not_declared_is_not_wired(tmp_path):
+    """未声明收款方式 ⇒ 如实 NOT_WIRED，不造默认收款账户。"""
+    settings = Settings(tenant_id=TENANT, data_dir=str(tmp_path / "data"),
+                        retail_channel=CHANNEL)
+    client = TestClient(create_app(settings, cart_store=CartStore()))
+    r = client.get(f"/shop/{TENANT}/payment-instructions", headers={})
+    assert r.status_code == 501
+    assert r.json()["error"]["code"] == "NOT_WIRED"
+
+
+def test_merchant_routes_fail_closed_without_token_config(tmp_path):
+    """进程未配商家令牌 ⇒ 503 MERCHANT_NOT_CONFIGURED（不回落到租户头）。"""
+    settings = Settings(tenant_id=TENANT, data_dir=str(tmp_path / "data"),
+                        retail_channel=CHANNEL)
+    client = TestClient(create_app(settings, cart_store=CartStore()))
+    r = client.post(f"/shop/{TENANT}/orders/SO-1/payment",
+                    json={"amount": "1", "proofRef": "x"},
+                    headers={"X-ERP-Tenant": TENANT,
+                             "X-ERP-Merchant-Token": "anything"})
+    assert r.status_code == 503
+    assert r.json()["error"]["code"] == "MERCHANT_NOT_CONFIGURED"

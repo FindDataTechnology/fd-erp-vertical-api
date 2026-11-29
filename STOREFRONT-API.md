@@ -26,6 +26,7 @@
 |---|---|---|---|
 | GET | `/shop/{tenant}/products` | 无（公开读面） | 匿名 |
 | GET | `/shop/{tenant}/products/{product_id}` | 无（公开读面） | 匿名 |
+| GET | `/shop/{tenant}/payment-instructions` | 无（公开读面：买家付款前要读） | 匿名 |
 
 ### 匿名理由与声明出处
 
@@ -46,6 +47,30 @@
 | POST | `/shop/{tenant}/orders/{order_ref}/payment` | 无 grant（商家侧动作） | 商家 |
 | POST | `/shop/{tenant}/orders/{order_ref}/payment/paypal` | 无（凭不透明单号发起在线收款） | 匿名 |
 | POST | `/shop/{tenant}/orders/{order_ref}/payment/paypal/capture` | 无（凭不透明单号 + PayPal 批准回执） | 匿名 |
+| GET | `/shop/{tenant}/merchant/orders` | 商家令牌 | 商家 |
+| POST | `/shop/{tenant}/merchant/orders/{order_ref}/payment` | 商家令牌 | 商家 |
+| POST | `/shop/{tenant}/merchant/orders/{order_ref}/confirm` | 商家令牌 | 商家 |
+
+## 2.B 商家操作面（change `close-the-storefront-loop` D1/D2）
+
+- **鉴权口径**：`X-ERP-Merchant-Token` ↔ 进程 env `ERP_MERCHANT_TOKEN`，常量时间比较。
+  未配置令牌 ⇒ 503 `MERCHANT_NOT_CONFIGURED`（fail-closed），**不回落**到
+  `X-ERP-Tenant`——租户名在公开路径里，那种「头与路径相等即放行」的判法等于没有鉴权
+  （2026-11-29 核对到的现网洞）。
+- **命名空间**：`/shop/{tenant}/merchant/*` **不在** `app.SHOP_PATHS` 匿名豁免清单里，
+  因此除商家令牌外还过全局租户头闸（两道都在）。
+- **列表字段**：订单号、业务日期、金额/币种、到账状态、履约状态；不含电话与地址全文。
+- **履约确认**：复用内核 `confirm_order`（确认即移交履约）。未到账 409
+  `WORKFLOW_STATE`；重复确认返回 `duplicate=true` 与首次 `handoff_ref`。
+- **为何独立命名空间**：买家动作与商家动作的身份模型不同（不透明单号 vs 令牌），
+  混在一个前缀里会让「这条路由到底要不要登录」只能靠逐条读代码才知道。
+
+## 2.C 付款指引（change `close-the-storefront-loop` D4）
+
+- 投影租户清单的 `settlement`/`payee`（env `ERP_STOREFRONT_SETTLEMENT` /
+  `ERP_STOREFRONT_PAYEE`），供店面页渲染可执行的付款下一步。
+- 未声明 ⇒ 501 `NOT_WIRED`，页面不渲染付款信息（不造默认收款账户）。
+- `offline_transfer` 时附 `instructions`：转账备注填订单号，付款后凭单号查状态。
 
 ## 2.A 在线收款（商家自有 PayPal，change establish-ai-native-ecommerce-stack 0.13）
 
@@ -94,7 +119,9 @@ Bearer 里的 Grant 由网关**验签**后注入 `x-erp-grant-*`）恰好就是�
 ### 为什么到账登记要商家身份
 
 `payment` 是**商家**确认钱到自己账户的动作，不是买家能做的。买家侧不可达（401）。
-首版用 `X-ERP-Tenant` 头挡（网关 PAT 落地前的演示形态，与 SP/CP 面同法）。
+判据是进程级商家令牌（`X-ERP-Merchant-Token` ↔ `ERP_MERCHANT_TOKEN`，常量时间比较）；
+未配置令牌的进程一律 503（fail-closed），不回落到公开路径里的租户标识
+（change `close-the-storefront-loop` D1）。
 
 ### 预付与信用
 

@@ -56,6 +56,7 @@ SHOP_PATHS: dict[str, str] = {
     "/shop/{tenant}/products/{product_id}": "店面商品详情：匿名访客的公开读面",
     "/shop/{tenant}/orders": "零售下单：匿名访客提交预付单（不占信用）",
     "/shop/{tenant}/orders/{order_ref}": "零售订单查询：凭不透明单号读自己那一单",
+    "/shop/{tenant}/payment-instructions": "付款指引：投影租户声明的收款方式（匿名，买家付款前要读）",
     "/shop/{tenant}/orders/{order_ref}/payment": "商家侧到账登记（要商家身份，买家不可达）",
     # 在线收款（establish-ai-native-ecommerce-stack 0.13）：商家自有 PayPal，买家凭
     # 不透明单号发起/捕获；钱进商家授权账户，平台不经手资金；未接商户号 = NOT_WIRED。
