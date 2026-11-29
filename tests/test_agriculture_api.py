@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -84,6 +85,23 @@ def test_full_trace_flow(client):
     _post(client, f"/erp/agriculture/v1/batches/{batch['ref']}/void",
           {"reason": "测试"})
     assert client.get(f"/shop/{TENANT}/trace/{token}").status_code == 404
+
+
+def test_reminders_endpoint(client):
+    base = _post(client, "/erp/agriculture/v1/master/base", {"name": "农场"})["ref"]
+    plot = _post(client, "/erp/agriculture/v1/master/plot",
+                 {"base": base, "code": "A1"})["ref"]
+    pest = _post(client, "/erp/agriculture/v1/master/input",
+                 {"name": "甲维盐", "kind": "pesticide",
+                  "registration_no": "PD-1", "interval_days": "7"})["ref"]
+    sprayed = (date.today() - timedelta(days=5)).isoformat()
+    _post(client, "/erp/agriculture/v1/operations",
+          {"kind": "spray", "date": sprayed, "plot": plot,
+           "input": pest, "dilution": "1:1000", "person": "张三"})
+    r = client.get("/erp/agriculture/v1/reminders?days=3", headers=H)
+    assert r.status_code == 200, r.text
+    rows = r.json()["data"]
+    assert rows and rows[0]["status"] == "imminent"
 
 
 def test_export_and_qr(client):

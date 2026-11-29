@@ -110,6 +110,19 @@ def register_agriculture_face(app, settings, d: Drivers, auth: PagesetAuth) -> N
         return ok_shell(_run(_book().void_operation, ref,
                              str(body.get("reason") or ""), by=ctx["staff"]))
 
+    # ---- 安全间隔期提醒 ----
+
+    @app.get("/erp/agriculture/v1/reminders")
+    async def agri_reminders(request: Request,
+                             ctx: dict = Depends(agri_route("agri.read"))):
+        try:
+            days = int(request.query_params.get("days") or 3)
+        except ValueError as exc:
+            raise ApiError("INVALID_ARGUMENT", "days 须为整数") from exc
+        rows = _run(_book().reminders, days_ahead=days)
+        return list_shell(rows, offset=0, limit=len(rows) or 1,
+                          extra={"total": len(rows)})
+
     # ---- 批次 ----
 
     @app.post("/erp/agriculture/v1/batches")
