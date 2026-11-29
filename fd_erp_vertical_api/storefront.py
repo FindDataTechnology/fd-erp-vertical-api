@@ -499,6 +499,8 @@ def register_storefront_face(app: FastAPI, settings: Settings,
     # 三条硬纪律：金额只由服务端取价；到账仍只能由商家写入；未实现的动作不声明。
 
     ACP_API_VERSION = "2026-04-17"
+    #: MCP 协议版本与 ACP 版本相互独立；声明支持的标准 MCP 版本（客户端挑一个）。
+    MCP_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
 
     def _acp_payment_handler() -> dict[str, Any]:
         payment = _payment_payload() or {}
@@ -669,8 +671,10 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         method = body.get("method")
         params = body.get("params") or {}
         if method == "initialize":
+            wanted = str(params.get("protocolVersion") or "")
+            mcp_version = wanted if wanted in MCP_VERSIONS else "2025-06-18"
             return _rpc_result(rid, {
-                "protocolVersion": ACP_API_VERSION,
+                "protocolVersion": mcp_version,
                 "serverInfo": {"name": "finddata-acp-storefront",
                                "version": "0.1.0"},
                 "capabilities": {"tools": {}}})

@@ -614,7 +614,7 @@ def test_acp_mcp_subset(shop):
     init = client.post(f"/shop/{TENANT}/acp/mcp",
                        json={"jsonrpc": "2.0", "id": 1, "method": "initialize",
                              "params": {}}).json()
-    assert init["result"]["protocolVersion"] == "2026-04-17"
+    assert init["result"]["protocolVersion"] in ("2025-11-25", "2025-06-18", "2025-03-26")
     tools = client.post(f"/shop/{TENANT}/acp/mcp",
                         json={"jsonrpc": "2.0", "id": 2,
                               "method": "tools/list"}).json()["result"]["tools"]
