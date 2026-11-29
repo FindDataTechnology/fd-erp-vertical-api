@@ -10,6 +10,8 @@
 """
 from __future__ import annotations
 
+import os
+
 from .agui import backend_from_env, build_agui_app
 
-app = build_agui_app(backend_from_env())
+app = build_agui_app(backend_from_env(), token=os.environ.get("ERP_AGUI_TOKEN"))

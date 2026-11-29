@@ -191,6 +191,23 @@ def test_health_endpoint():
     assert r.status_code == 200 and r.json()["ok"] is True
 
 
+def test_token_guard_when_set():
+    client = TestClient(agui.build_agui_app(FakeBackend(), token="s3cr3t"))
+    r = client.post("/agui/agent", json={"threadId": "t", "runId": "r", "state": CTX})
+    assert r.status_code == 401
+    ok = client.post("/agui/agent",
+                     json={"threadId": "t", "runId": "r", "state": CTX},
+                     headers={"Authorization": "Bearer s3cr3t"})
+    assert ok.status_code == 200
+    assert client.get("/health").status_code == 200  # 健康探针不受 token 闸
+
+
+def test_no_token_means_open():
+    client = TestClient(agui.build_agui_app(FakeBackend()))
+    assert client.post("/agui/agent", json={"threadId": "t", "runId": "r",
+                                            "state": CTX}).status_code == 200
+
+
 def _probe_module():
     import importlib.util
     from pathlib import Path

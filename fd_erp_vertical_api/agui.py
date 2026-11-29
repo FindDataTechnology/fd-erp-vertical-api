@@ -23,7 +23,7 @@ import uuid
 from typing import Any, Callable, Protocol
 
 from fastapi import FastAPI, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 PROTOCOL_VERSION = "1.0"
 INLINE_TEXT_LIMIT = 280  # shortcut: 事件整体一次性返回（非真流式），够试点用；要真流式再换 StreamingResponse
@@ -278,7 +278,7 @@ def backend_from_env() -> "HttpTradeBackend":
 # 独立 app（可整体挂载/删除；不进 ERP 契约审计）
 # --------------------------------------------------------------------------- #
 
-def build_agui_app(backend: TradeBackend):
+def build_agui_app(backend: TradeBackend, token: str | None = None):
     agent = AguiTradeAgent(backend)
     app = FastAPI(title="fd-erp agui pilot")
 
@@ -289,6 +289,10 @@ def build_agui_app(backend: TradeBackend):
 
     @app.post("/agui/agent")
     async def run(request: Request):
+        # ships-dark：ERP_AGUI_TOKEN 未设 = 不鉴权（与部署现状一致）；设了才强制 Bearer。
+        if token and request.headers.get("authorization") != f"Bearer {token}":
+            return JSONResponse(status_code=401,
+                                content={"error": "unauthorized"})
         try:
             data = await request.json()
         except Exception:  # noqa: BLE001
