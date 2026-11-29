@@ -206,7 +206,7 @@ def build_drivers(settings: Settings, kernel) -> Drivers:
     inventory = InventoryLane(settings.tenant_id, data_dir, kernel)
     agriculture = AgricultureBook(settings.tenant_id, data_dir)
     labor = LaborBook(settings.tenant_id, data_dir)
-    membership = MembershipBook(settings.tenant_id, data_dir)
+    membership = MembershipBook(settings.tenant_id, data_dir, kernel=kernel, base_currency=settings.base_currency)
     aftersales = AfterSalesOrchestrator(settings.tenant_id, data_dir, master,
                                         orders=orders, kernel=kernel,
                                         inventory=inventory)
