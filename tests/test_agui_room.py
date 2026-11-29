@@ -70,6 +70,30 @@ def test_room_overlay_endpoint_streams_overlay_frames():
     assert "event: overlay" in r.text
     datas = [json.loads(line[5:]) for line in r.text.splitlines()
              if line.startswith("data:")]
-    ts = [d["type"] for d in datas]
+    ts = [d["type"] for d in datas if "type" in d]
     assert ts[0] == "agent_start" and ts[-1] == "agent_done"
-    assert all(d["memberId"] == "seat1" for d in datas)
+    assert all(d.get("memberId") == "seat1" for d in datas if "type" in d)
+
+
+def test_approval_from_interrupt():
+    agent = agui.AguiTradeAgent(FakeBackend())
+    events = agent.handle({"threadId": "t", "runId": "r", "state": CTX})
+    appr = agui.approval_from_events(events)
+    assert appr and appr["kind"] == "approval" and appr["state"] == "pending"
+    assert appr["interruptId"] == agui.interrupt_id_for("t")
+    assert appr["action"] == "accept_quote"
+
+
+def test_room_overlay_emits_approval_event_separate_from_overlay():
+    client = TestClient(agui.build_agui_app(FakeBackend()))
+    r = client.post("/agui/room-overlay",
+                    json={"threadId": "t", "runId": "r", "memberId": "seat1",
+                          "state": CTX})
+    # 审批走独立的 event: approval，不与 overlay 混在一起
+    assert "event: approval" in r.text
+    appr_line = [l for l in r.text.splitlines() if l.startswith("event: approval")]
+    assert len(appr_line) == 1
+    blob = r.text.split("event: approval", 1)[1]
+    payload = json.loads(blob.split("data: ", 1)[1].split("\n\n", 1)[0])
+    assert payload["state"] == "pending" and payload["interruptId"]
+

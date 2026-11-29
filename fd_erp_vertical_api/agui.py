@@ -269,6 +269,27 @@ def room_overlay_chunks(frames: list[dict]) -> list[str]:
             for f in frames]
 
 
+def approval_from_events(events: list[dict]) -> dict | None:
+    """从 run 事件里抽 interrupt，产出「持久审批」载荷（房间网关据此 memessageAppend）。
+
+    overlay 不持久、不承载审批；这条单独 event: approval，网关落成带 seq 的消息。
+    """
+    for e in events:
+        if e.get("type") != "RUN_FINISHED":
+            continue
+        outcome = e.get("outcome") or {}
+        if outcome.get("type") != "interrupt":
+            continue
+        ints = outcome.get("interrupts") or []
+        if not ints:
+            continue
+        it = ints[0]
+        return {"kind": "approval", "state": "pending",
+                "interruptId": it.get("id"), "action": it.get("action"),
+                "reason": it.get("reason"), "payload": it.get("payload") or {}}
+    return None
+
+
 # --------------------------------------------------------------------------- #
 # 生产 backend：走 HTTP 打 ERP 店面族交易端点（agent 无会话，用 Grant 头）
 # --------------------------------------------------------------------------- #
@@ -374,8 +395,12 @@ def build_agui_app(backend: TradeBackend, token: str | None = None):
         except Exception as exc:  # noqa: BLE001
             events = [run_error("", "", str(exc))]
         frames = agui_to_room_overlays(events, member_id, display)
-        return StreamingResponse(iter(room_overlay_chunks(frames)),
-                                 media_type="text/event-stream")
+        chunks = room_overlay_chunks(frames)
+        approval = approval_from_events(events)
+        if approval:
+            chunks.append("event: approval\ndata: "
+                          + json.dumps(approval, ensure_ascii=False) + "\n\n")
+        return StreamingResponse(iter(chunks), media_type="text/event-stream")
 
     return app
 
