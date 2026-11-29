@@ -25,7 +25,11 @@ from fastapi import FastAPI, Request, Response
 
 from fd_erp_vertical_templates.connectors.checkout import PayPalCheckout
 from fd_erp_vertical_templates.errors import TemplateError
-from fd_erp_vertical_templates.storefront_theme import theme_env
+from fd_erp_vertical_templates.storefront_theme import (parse_theme,
+                                                        read_theme_file,
+                                                        theme_env,
+                                                        validate_theme,
+                                                        write_theme_file)
 
 from .config import Settings
 from .drivers import Drivers
@@ -433,16 +437,61 @@ def register_storefront_face(app: FastAPI, settings: Settings,
     # ---- 店面资料（change merchant-storefront-theming）----
     # 装修的唯一真源：生成器只消费这里返回的已解析主题，绝不自己合并第二遍。
 
+    def _resolved_theme() -> dict[str, Any]:
+        """主题解析：租户主题文件 > 部署 env > 默认预设（change merchant-storefront-console）。
+
+        文件坏不致命：回落到 env 并在结果里带 `file_error`，店面永远可读。
+        """
+        declared, file_error = read_theme_file(settings.data_dir)
+        if declared is not None:
+            parsed = parse_theme(declared)
+            parsed["source"] = "file"
+            parsed["declared_theme"] = declared
+            if file_error:
+                parsed["file_error"] = file_error
+            return parsed
+        env_raw = (settings.storefront_theme or "").strip()
+        parsed = theme_env(env_raw or None)
+        parsed["source"] = "env" if env_raw else "default"
+        parsed["declared_theme"] = None
+        if file_error:
+            parsed["file_error"] = file_error
+        return parsed
+
     @app.get("/shop/{tenant}/storefront-profile")
     async def shop_storefront_profile(tenant: str, request: Request):
         _rate_check(request.client.host if request.client else "unknown")
         shop_context(tenant)
-        parsed = theme_env(settings.storefront_theme)
         return ok_shell({
             "shop_title": (settings.storefront_title or "").strip() or None,
             "payment": _payment_payload(),
-            "theme": parsed,
+            "theme": _resolved_theme(),
         })
+
+    # ---- 商家装修读写（change merchant-storefront-console D3）----
+
+    @app.get("/shop/{tenant}/merchant/theme")
+    async def shop_merchant_theme_get(tenant: str, request: Request):
+        _require_merchant(request)
+        shop_context(tenant)
+        return ok_shell({
+            "shop_title": (settings.storefront_title or "").strip() or None,
+            "theme": _resolved_theme(),
+        })
+
+    @app.put("/shop/{tenant}/merchant/theme")
+    async def shop_merchant_theme_put(tenant: str, body: dict[str, Any],
+                                      request: Request):
+        _require_merchant(request)
+        shop_context(tenant)
+        if not isinstance(body, dict):
+            raise ApiError("INVALID_ARGUMENT", "主题须为 JSON 对象")
+        problems = validate_theme(body)
+        if problems:
+            raise ApiError("INVALID_ARGUMENT", "主题不合法，未保存",
+                           detail={"problems": problems})
+        write_theme_file(settings.data_dir, body)
+        return ok_shell({"saved": True, "theme": _resolved_theme()})
 
     # 商家自有 PayPal（paypal.create_order / capture_order，经连接器运行时）：
     # 钱进商家授权的 PayPal 账户，平台不经手资金。买家侧凭不透明单号发起——

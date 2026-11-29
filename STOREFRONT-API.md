@@ -51,6 +51,8 @@
 | GET | `/shop/{tenant}/merchant/orders` | 商家令牌 | 商家 |
 | POST | `/shop/{tenant}/merchant/orders/{order_ref}/payment` | 商家令牌 | 商家 |
 | POST | `/shop/{tenant}/merchant/orders/{order_ref}/confirm` | 商家令牌 | 商家 |
+| GET | `/shop/{tenant}/merchant/theme` | 商家令牌 | 商家 |
+| PUT | `/shop/{tenant}/merchant/theme` | 商家令牌 | 商家 |
 
 ## 2.B 商家操作面（change `close-the-storefront-loop` D1/D2）
 
@@ -65,6 +67,14 @@
   `WORKFLOW_STATE`；重复确认返回 `duplicate=true` 与首次 `handoff_ref`。
 - **为何独立命名空间**：买家动作与商家动作的身份模型不同（不透明单号 vs 令牌），
   混在一个前缀里会让「这条路由到底要不要登录」只能靠逐条读代码才知道。
+
+## 2.B.1 装修读写（change `merchant-storefront-console`）
+
+- `GET /merchant/theme`：返回当前已解析主题与来源（`file`/`env`/`default`）、店名；
+  文件坏时带 `file_error` 并已回落。
+- `PUT /merchant/theme`：体为主题声明（与租户清单 `theme` 同形）；用与清单闸同一函数严格校验，
+  任何问题 400 并逐条点名（`detail.problems`）；合法则原子写入租户数据目录
+  `storefront-theme.json`。文件优先于部署 env —— 保存后店面刷新即生效，无需重启。
 
 ## 2.C 付款指引（change `close-the-storefront-loop` D4）
 

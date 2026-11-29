@@ -500,3 +500,57 @@ def test_storefront_profile_bad_token_rejected_not_fatal(tmp_path):
     theme2 = bad_preset.get(f"/shop/{TENANT}/storefront-profile").json()["data"]["theme"]
     assert theme2["preset"] == "wholesale"
     assert theme2["errors"]
+
+
+def _theme_file_client(tmp_path, raw_env=None):
+    settings = Settings(tenant_id=TENANT, data_dir=str(tmp_path / "data"),
+                        retail_channel=CHANNEL,
+                        merchant_token=MERCHANT_TOKEN,
+                        storefront_theme=raw_env)
+    return TestClient(create_app(settings, cart_store=CartStore())), tmp_path / "data"
+
+
+def test_theme_file_wins_over_env(tmp_path):
+    from fd_erp_vertical_templates.storefront_theme import write_theme_file
+
+    client, data_dir = _theme_file_client(tmp_path, '{"preset":"corner-shop"}')
+    theme = client.get(f"/shop/{TENANT}/storefront-profile").json()["data"]["theme"]
+    assert theme["source"] == "env" and theme["preset"] == "corner-shop"
+
+    write_theme_file(str(data_dir), {"preset": "market"})
+    theme2 = client.get(f"/shop/{TENANT}/storefront-profile").json()["data"]["theme"]
+    assert theme2["source"] == "file" and theme2["preset"] == "market"
+
+
+def test_bad_theme_file_falls_back_with_reason(tmp_path):
+    client, data_dir = _theme_file_client(tmp_path, '{"preset":"corner-shop"}')
+    data_dir.mkdir(parents=True, exist_ok=True)
+    (data_dir / "storefront-theme.json").write_text("{broken", encoding="utf-8")
+    theme = client.get(f"/shop/{TENANT}/storefront-profile").json()["data"]["theme"]
+    assert theme["source"] == "env" and theme["preset"] == "corner-shop"
+    assert theme.get("file_error")
+
+
+def test_merchant_theme_read_and_write(tmp_path):
+    from fd_erp_vertical_templates.storefront_theme import read_theme_file
+
+    client, _ = _theme_file_client(tmp_path)
+    assert client.get(f"/shop/{TENANT}/merchant/theme").status_code == 401
+    got = client.get(f"/shop/{TENANT}/merchant/theme", headers=MERCHANT_H)
+    assert got.status_code == 200
+    assert got.json()["data"]["theme"]["source"] == "default"
+
+    bad = client.put(f"/shop/{TENANT}/merchant/theme", headers=MERCHANT_H,
+                     json={"preset": "nope"})
+    assert bad.status_code == 400
+    assert bad.json()["error"]["detail"]["problems"]
+
+    ok = client.put(f"/shop/{TENANT}/merchant/theme", headers=MERCHANT_H,
+                    json={"preset": "market", "tokens": {"density": "compact"}})
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["data"]["theme"]["source"] == "file"
+    declared, err = read_theme_file(str(tmp_path / "data"))
+    assert err is None and declared["preset"] == "market"
+
+    profile = client.get(f"/shop/{TENANT}/storefront-profile").json()["data"]["theme"]
+    assert profile["source"] == "file" and profile["tokens"]["density"] == "compact"
