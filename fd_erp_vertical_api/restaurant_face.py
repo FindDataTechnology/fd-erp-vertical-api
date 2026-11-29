@@ -73,6 +73,66 @@ def register_restaurant_face(app, settings, d: Drivers, auth: PagesetAuth) -> No
                              ctx: dict = Depends(route("restaurant.read"))):
         return ok_shell(_run(d.manufacturing.status, ref))
 
+    # ---- 排班（工时事实，不算薪）----
+
+    @app.post("/erp/restaurant/v1/labor/shifts")
+    async def shift_create(body: dict[str, Any],
+                           ctx: dict = Depends(route("restaurant.write"))):
+        return ok_shell(_run(
+            d.labor.create_shift, body.get("store"), body.get("name"),
+            body.get("start"), body.get("end"),
+            cross_day=bool(body.get("cross_day")), by=ctx["staff"]))
+
+    @app.get("/erp/restaurant/v1/labor/shifts")
+    async def shift_list(request: Request,
+                         ctx: dict = Depends(route("restaurant.read"))):
+        rows = _run(d.labor.shifts, request.query_params.get("store") or "")
+        return list_shell(rows, offset=0, limit=len(rows) or 1,
+                          extra={"total": len(rows)})
+
+    @app.post("/erp/restaurant/v1/labor/roster")
+    async def roster_assign(body: dict[str, Any],
+                            ctx: dict = Depends(route("restaurant.write"))):
+        return ok_shell(_run(
+            d.labor.assign, body.get("store"), body.get("staff"),
+            body.get("date"), body.get("shift_ref"), by=ctx["staff"]))
+
+    @app.get("/erp/restaurant/v1/labor/roster")
+    async def roster_list(request: Request,
+                          ctx: dict = Depends(route("restaurant.read"))):
+        q = request.query_params
+        rows = _run(d.labor.roster, q.get("store") or "",
+                    date_from=(q.get("from") or "").strip() or None,
+                    date_to=(q.get("to") or "").strip() or None,
+                    include_voided=(q.get("include_voided") or "").lower() in ("1", "true"))
+        return list_shell(rows, offset=0, limit=len(rows) or 1,
+                          extra={"total": len(rows)})
+
+    @app.patch("/erp/restaurant/v1/labor/roster/{ref}")
+    async def roster_revise(ref: str, body: dict[str, Any],
+                            ctx: dict = Depends(route("restaurant.write"))):
+        return ok_shell(_run(d.labor.revise, ref, body, by=ctx["staff"]))
+
+    @app.post("/erp/restaurant/v1/labor/roster/{ref}/void")
+    async def roster_void(ref: str, body: dict[str, Any],
+                          ctx: dict = Depends(route("restaurant.write"))):
+        return ok_shell(_run(d.labor.void, ref, str(body.get("reason") or ""),
+                             by=ctx["staff"]))
+
+    @app.get("/erp/restaurant/v1/labor/roster/{ref}/history")
+    async def roster_history(ref: str,
+                             ctx: dict = Depends(route("restaurant.read"))):
+        return ok_shell({"ref": ref, "history": _run(d.labor.history, ref)})
+
+    @app.get("/erp/restaurant/v1/labor/hours")
+    async def labor_hours(request: Request,
+                          ctx: dict = Depends(route("restaurant.read"))):
+        q = request.query_params
+        return ok_shell(_run(
+            d.labor.hours, q.get("store") or "",
+            date_from=q.get("from") or "", date_to=q.get("to") or "",
+            staff=(q.get("staff") or "").strip() or None))
+
     # ---- 采购三方匹配（只读）----
 
     @app.post("/erp/restaurant/v1/procurement/{po_ref}/three-way-match")

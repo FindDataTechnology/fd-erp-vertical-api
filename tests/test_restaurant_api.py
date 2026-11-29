@@ -61,3 +61,22 @@ def test_three_way_match_missing_po_is_404(client):
     r = client.post("/erp/restaurant/v1/procurement/PO-NOPE/three-way-match",
                     headers=H, json={"invoice_lines": []})
     assert r.status_code == 404
+
+
+def test_labor_shift_roster_and_hours(client):
+    s = client.post("/erp/restaurant/v1/labor/shifts", headers=H, json={
+        "store": "S1", "name": "早班", "start": "09:00", "end": "17:00"})
+    assert s.status_code == 200, s.text
+    shift = s.json()["data"]["ref"]
+    r = client.post("/erp/restaurant/v1/labor/roster", headers=H, json={
+        "store": "S1", "staff": "E1", "date": "2026-11-30", "shift_ref": shift})
+    assert r.status_code == 200, r.text
+    s2 = client.post("/erp/restaurant/v1/labor/shifts", headers=H, json={
+        "store": "S1", "name": "晚班", "start": "16:00", "end": "22:00"})
+    r2 = client.post("/erp/restaurant/v1/labor/roster", headers=H, json={
+        "store": "S1", "staff": "E1", "date": "2026-11-30",
+        "shift_ref": s2.json()["data"]["ref"]})
+    assert r2.status_code == 400, r2.text
+    h = client.get("/erp/restaurant/v1/labor/hours?store=S1&from=2026-11-30&to=2026-11-30",
+                   headers=H)
+    assert h.status_code == 200 and h.json()["data"]["total_hours"] == 8.0
