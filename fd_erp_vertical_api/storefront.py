@@ -26,7 +26,8 @@ from fastapi import FastAPI, Request, Response
 
 from fd_erp_vertical_templates.connectors.checkout import PayPalCheckout
 from fd_erp_vertical_templates.errors import TemplateError
-from fd_erp_vertical_templates.storefront_theme import (parse_theme,
+from fd_erp_vertical_templates.storefront_theme import (delete_theme_file,
+                                                        parse_theme,
                                                         read_theme_file,
                                                         theme_env,
                                                         validate_theme,
@@ -470,6 +471,14 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         })
 
     # ---- 商家装修读写（change merchant-storefront-console D3）----
+
+    @app.delete("/shop/{tenant}/merchant/theme")
+    async def shop_merchant_theme_delete(tenant: str, request: Request):
+        """删除租户主题文件：回到部署 env / 默认预设（控制台的「恢复部署主题」）。"""
+        _require_merchant(request)
+        shop_context(tenant)
+        removed = delete_theme_file(settings.data_dir)
+        return ok_shell({"deleted": removed, "theme": _resolved_theme()})
 
     @app.get("/shop/{tenant}/merchant/theme")
     async def shop_merchant_theme_get(tenant: str, request: Request):

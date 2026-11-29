@@ -644,3 +644,18 @@ def test_acp_store_discovery(shop):
     assert got["seller"]["id"] == TENANT
     assert got["api_base_url"].endswith(f"/shop-api/shop/{TENANT}/acp")
     assert got["capabilities"]["services"] == ["checkout"]
+
+
+def test_merchant_theme_delete_restores_env(tmp_path):
+    from fd_erp_vertical_templates.storefront_theme import write_theme_file
+
+    client, data_dir = _theme_file_client(tmp_path, '{"preset":"corner-shop"}')
+    write_theme_file(str(data_dir), {"preset": "market"})
+    assert client.get(f"/shop/{TENANT}/storefront-profile").json()["data"]["theme"]["source"] == "file"
+    assert client.delete(f"/shop/{TENANT}/merchant/theme").status_code == 401
+    gone = client.delete(f"/shop/{TENANT}/merchant/theme", headers=MERCHANT_H)
+    assert gone.status_code == 200 and gone.json()["data"]["deleted"] is True
+    theme = client.get(f"/shop/{TENANT}/storefront-profile").json()["data"]["theme"]
+    assert theme["source"] == "env" and theme["preset"] == "corner-shop"
+    again = client.delete(f"/shop/{TENANT}/merchant/theme", headers=MERCHANT_H)
+    assert again.json()["data"]["deleted"] is False

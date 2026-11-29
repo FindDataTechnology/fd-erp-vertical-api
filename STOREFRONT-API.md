@@ -54,6 +54,7 @@
 | POST | `/shop/{tenant}/merchant/orders/{order_ref}/confirm` | 商家令牌 | 商家 |
 | GET | `/shop/{tenant}/merchant/theme` | 商家令牌 | 商家 |
 | PUT | `/shop/{tenant}/merchant/theme` | 商家令牌 | 商家 |
+| DELETE | `/shop/{tenant}/merchant/theme` | 商家令牌 | 商家 |
 
 ## 2.B 商家操作面（change `close-the-storefront-loop` D1/D2）
 
@@ -73,6 +74,7 @@
 
 - `GET /merchant/theme`：返回当前已解析主题与来源（`file`/`env`/`default`）、店名；
   文件坏时带 `file_error` 并已回落。
+- `DELETE /merchant/theme`：删除租户主题文件，回到部署 env / 默认预设（控制台「恢复部署主题」）。
 - `PUT /merchant/theme`：体为主题声明（与租户清单 `theme` 同形）；用与清单闸同一函数严格校验，
   任何问题 400 并逐条点名（`detail.problems`）；合法则原子写入租户数据目录
   `storefront-theme.json`。文件优先于部署 env —— 保存后店面刷新即生效，无需重启。
