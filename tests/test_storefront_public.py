@@ -618,6 +618,7 @@ def test_acp_mcp_subset(shop):
                         json={"jsonrpc": "2.0", "id": 2,
                               "method": "tools/list"}).json()["result"]["tools"]
     assert {t["name"] for t in tools} == {
+        "search_products", "get_product", "get_payment_instructions",
         "create_checkout_session", "get_checkout_session",
         "complete_checkout_session", "cancel_checkout_session",
         "update_checkout_session"}

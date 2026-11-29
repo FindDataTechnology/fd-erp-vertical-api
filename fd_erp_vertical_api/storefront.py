@@ -143,6 +143,26 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                 total += float((e.get("payload") or {}).get("amount") or 0)
         return f"{total:.2f}".rstrip("0").rstrip(".") if total else "0"
 
+    def _products_of(d: Drivers) -> list[dict[str, Any]]:
+        day = _today()
+        out: list[dict[str, Any]] = []
+        channel = settings.retail_channel
+        if not channel:
+            return out
+        for code in d.master.visible_product_codes(channel_id=channel):
+            snap = d.master.find_by_code("product", code)
+            if snap is None or snap.get("state") != "active":
+                continue
+            price = _retail_price(d, code, day)
+            if price is None:
+                continue
+            payload = snap["payload"]
+            out.append({"productId": code, "title": payload.get("name"),
+                        "category": payload.get("category"),
+                        "unit_price": price["unit_price"],
+                        "currency": price["currency"]})
+        return out
+
     def _retail_price(d: Drivers, code: str, day: str) -> dict[str, Any] | None:
         """零售取价：无可售零售价返回 None（调用方据此排除该商品）。"""
         channel = settings.retail_channel
@@ -720,6 +740,20 @@ def register_storefront_face(app: FastAPI, settings: Settings,
     # ---- ACP MCP 绑定（JSON-RPC 子集：initialize / tools/list / tools/call）----
 
     ACP_TOOLS = [
+        {"name": "search_products",
+         "description": "Search this store's sellable products by text (store-local "
+                        "extension; returns ids, titles, prices).",
+         "inputSchema": {"type": "object", "required": ["query"],
+                         "properties": {"query": {"type": "string"},
+                                        "limit": {"type": "integer",
+                                                  "minimum": 1, "maximum": 50}}}},
+        {"name": "get_product",
+         "description": "Read one product's price and category by product id.",
+         "inputSchema": {"type": "object", "required": ["product_id"],
+                         "properties": {"product_id": {"type": "string"}}}},
+        {"name": "get_payment_instructions",
+         "description": "Read how buyers pay this store (seller-backed, offline).",
+         "inputSchema": {"type": "object", "properties": {}}},
         {"name": "create_checkout_session",
          "description": "Create a prepaid checkout session for this store.",
          "inputSchema": {"type": "object",
@@ -894,6 +928,27 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             name = params.get("name")
             args = params.get("arguments") or {}
             try:
+                if name == "search_products":
+                    needle = str(args.get("query") or "").lower()
+                    limit = min(int(args.get("limit") or 8), 50)
+                    rows = [p for p in _products_of(d)
+                            if needle in (str(p.get("title", "")) + " " +
+                                          str(p.get("category", ""))).lower()][:limit]
+                    return _rpc_result(rid, {"content": [
+                        {"type": "text", "text": json.dumps(rows, ensure_ascii=False)}],
+                        "structuredContent": {"products": rows}})
+                if name == "get_product":
+                    code = str(args.get("product_id") or "")
+                    rows = [p for p in _products_of(d) if p.get("productId") == code]
+                    view = rows[0] if rows else None
+                    return _rpc_result(rid, {"content": [
+                        {"type": "text", "text": json.dumps(view, ensure_ascii=False)}],
+                        "structuredContent": {"product": view}})
+                if name == "get_payment_instructions":
+                    pay = _payment_payload() or {}
+                    return _rpc_result(rid, {"content": [
+                        {"type": "text", "text": json.dumps(pay, ensure_ascii=False)}],
+                        "structuredContent": pay})
                 if name == "create_checkout_session":
                     view = _acp_create(d, args, request, tenant)
                 elif name == "get_checkout_session":
