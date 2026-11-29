@@ -304,8 +304,19 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         except TemplateError as exc:
             raise ApiError("NOT_FOUND", "订单不存在", detail={}) from exc
         payload = ev.get("payload") or {}
-        if ev.get("record") != "order" or payload.get("settlement_mode") != "prepaid":
+        if ev.get("record") != "order":
             # B2B 订单走 UE 面（要客户身份）：这里不承认它的存在
+            raise ApiError("NOT_FOUND", "订单不存在", detail={})
+        if payload.get("settlement_mode") != "prepaid" or "amount_total" not in payload:
+            # 取消事件只带 reason：订单事实取自最近一条带金额的订单事件
+            for e in reversed(d.orders._events()):
+                p2 = e.get("payload") or {}
+                if e.get("ref") == order_ref and e.get("record") == "order" \
+                        and p2.get("settlement_mode") == "prepaid" \
+                        and "amount_total" in p2:
+                    payload = p2
+                    break
+        if payload.get("settlement_mode") != "prepaid":
             raise ApiError("NOT_FOUND", "订单不存在", detail={})
         payments = [e for e in d.orders._events()
                     if e.get("record") == "payment_received"
@@ -531,7 +542,17 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         except TemplateError as exc:
             raise ApiError("NOT_FOUND", "会话不存在", detail={}) from exc
         payload = ev.get("payload") or {}
-        if ev.get("record") != "order" or payload.get("settlement_mode") != "prepaid":
+        if ev.get("record") != "order":
+            raise ApiError("NOT_FOUND", "会话不存在", detail={})
+        if payload.get("settlement_mode") != "prepaid" or "amount_total" not in payload:
+            for e in reversed(d.orders._events()):
+                p2 = e.get("payload") or {}
+                if e.get("ref") == order_ref and e.get("record") == "order" \
+                        and p2.get("settlement_mode") == "prepaid" \
+                        and "amount_total" in p2:
+                    payload = p2
+                    break
+        if payload.get("settlement_mode") != "prepaid":
             raise ApiError("NOT_FOUND", "会话不存在", detail={})
         paid = any(e.get("record") == "payment_received"
                    and e.get("order_ref") == order_ref
@@ -692,6 +713,11 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                         "payment instructions; payment is confirmed by the merchant.",
          "inputSchema": {"type": "object", "required": ["session_id"],
                          "properties": {"session_id": {"type": "string"}}}},
+        {"name": "cancel_checkout_session",
+         "description": "Cancel an unpaid checkout session (trace only; no refund).",
+         "inputSchema": {"type": "object", "required": ["session_id"],
+                         "properties": {"session_id": {"type": "string"},
+                                        "reason": {"type": "string"}}}},
     ]
 
     def _rpc_result(rid, result):
@@ -831,6 +857,12 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                     view = _acp_session(d, str(args.get("session_id") or ""))
                 elif name == "complete_checkout_session":
                     view = _acp_session(d, str(args.get("session_id") or ""))
+                elif name == "cancel_checkout_session":
+                    sid = str(args.get("session_id") or "")
+                    d.orders.cancel_prepaid_order(
+                        sid, str(args.get("reason") or "acp_cancel"),
+                        requested_by="acp")
+                    view = _acp_session(d, sid)
                 else:
                     return _rpc_error(rid, -32602, f"unknown tool: {name}")
             except ApiError as exc:

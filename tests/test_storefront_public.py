@@ -618,7 +618,8 @@ def test_acp_mcp_subset(shop):
                         json={"jsonrpc": "2.0", "id": 2,
                               "method": "tools/list"}).json()["result"]["tools"]
     assert {t["name"] for t in tools} == {
-        "create_checkout_session", "get_checkout_session", "complete_checkout_session"}
+        "create_checkout_session", "get_checkout_session",
+        "complete_checkout_session", "cancel_checkout_session"}
     made = client.post(f"/shop/{TENANT}/acp/mcp",
                        json={"jsonrpc": "2.0", "id": 3, "method": "tools/call",
                              "params": {"name": "create_checkout_session",
@@ -743,3 +744,17 @@ def test_merchant_cancel_route(shop):
     ok = client.post(f"/shop/{TENANT}/merchant/orders/{sid}/cancel",
                      json={"reason": "缺货"}, headers=MERCHANT_H)
     assert ok.status_code == 200 and ok.json()["data"]["status"] == "cancelled"
+
+
+def test_canceled_order_keeps_amount_and_lines(shop):
+    client, *_ = shop
+    made = client.post(f"/shop/{TENANT}/acp/checkout_sessions",
+                       json={"line_items": [{"item_id": "SKU-001", "quantity": 2}],
+                             "buyer": {"name": "取消保留", "phone": "13800000021"}})
+    view = made.json()["data"]
+    sid = view["id"]
+    client.post(f"/shop/{TENANT}/acp/checkout_sessions/{sid}/cancel")
+    got = client.get(f"/shop/{TENANT}/orders/{sid}").json()["data"]
+    assert got["status"] == "cancelled"
+    assert got["amount_total"] == "198"
+    assert got["lines"] and got["lines"][0]["product"] == "SKU-001"
