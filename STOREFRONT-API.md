@@ -112,6 +112,7 @@ complete（seller-backed：只回付款指引，不到账）。
 |---|---|---|---|
 | POST | `/shop/{tenant}/acp/checkout_sessions` | 无（匿名，同店面下单） | 匿名 |
 | GET | `/shop/{tenant}/acp/checkout_sessions/{session_id}` | 无（凭不透明会话号） | 匿名 |
+| POST | `/shop/{tenant}/acp/checkout_sessions/{session_id}` | 无（改行：仅未付款，重取价） | 匿名 |
 | POST | `/shop/{tenant}/acp/checkout_sessions/{session_id}/complete` | 无（seller-backed） | 匿名 |
 | GET | `/shop/{tenant}/acp` | 无（单店发现文档） | 匿名 |
 | POST | `/shop/{tenant}/acp/carts` | 无（匿名；只存商品与数量） | 匿名 |

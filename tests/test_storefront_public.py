@@ -619,7 +619,8 @@ def test_acp_mcp_subset(shop):
                               "method": "tools/list"}).json()["result"]["tools"]
     assert {t["name"] for t in tools} == {
         "create_checkout_session", "get_checkout_session",
-        "complete_checkout_session", "cancel_checkout_session"}
+        "complete_checkout_session", "cancel_checkout_session",
+        "update_checkout_session"}
     made = client.post(f"/shop/{TENANT}/acp/mcp",
                        json={"jsonrpc": "2.0", "id": 3, "method": "tools/call",
                              "params": {"name": "create_checkout_session",
@@ -631,7 +632,7 @@ def test_acp_mcp_subset(shop):
     assert made["result"]["structuredContent"]["id"].startswith("SO-")
     unknown = client.post(f"/shop/{TENANT}/acp/mcp",
                           json={"jsonrpc": "2.0", "id": 4, "method": "tools/call",
-                                "params": {"name": "update_checkout_session"}}).json()
+                                "params": {"name": "delete_checkout_session"}}).json()
     assert unknown["error"]["code"] == -32602
     bad_method = client.post(f"/shop/{TENANT}/acp/mcp",
                              json={"jsonrpc": "2.0", "id": 5, "method": "nope"}).json()
@@ -758,3 +759,21 @@ def test_canceled_order_keeps_amount_and_lines(shop):
     assert got["status"] == "cancelled"
     assert got["amount_total"] == "198"
     assert got["lines"] and got["lines"][0]["product"] == "SKU-001"
+
+
+def test_acp_update_session_reprices(shop):
+    client, *_ = shop
+    made = client.post(f"/shop/{TENANT}/acp/checkout_sessions",
+                       json={"line_items": [{"item_id": "SKU-001", "quantity": 1}],
+                             "buyer": {"name": "改单", "phone": "13800000031"}})
+    sid = made.json()["data"]["id"]
+    upd = client.post(f"/shop/{TENANT}/acp/checkout_sessions/{sid}",
+                      json={"line_items": [{"item_id": "SKU-001", "quantity": 3}]})
+    assert upd.status_code == 200, upd.text
+    assert upd.json()["data"]["totals"][-1]["amount"] == 29700
+    # 改单后仍可取消（新提案 pending）
+    assert client.post(f"/shop/{TENANT}/acp/checkout_sessions/{sid}/cancel").status_code == 200
+    # 已取消不可再改
+    again = client.post(f"/shop/{TENANT}/acp/checkout_sessions/{sid}",
+                        json={"line_items": [{"item_id": "SKU-001", "quantity": 1}]})
+    assert again.status_code == 409

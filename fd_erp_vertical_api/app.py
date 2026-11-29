@@ -67,7 +67,7 @@ SHOP_PATHS: dict[str, str] = {
     "/shop/{tenant}/storefront-profile": "店面资料：店名 + 付款指引 + 已解析装修主题（匿名；生成器唯一主题来源）",
     # ACP（change acp-checkout-surface）：外部 AI 买家建会话/查会话/complete；匿名族。
     "/shop/{tenant}/acp/checkout_sessions": "ACP 建结账会话（匿名；服务端取价建预付单）",
-    "/shop/{tenant}/acp/checkout_sessions/{session_id}": "ACP 查结账会话（只读订单事实）",
+    "/shop/{tenant}/acp/checkout_sessions/{session_id}": "ACP 查/改结账会话（改行仅未付款）",
     "/shop/{tenant}/acp/checkout_sessions/{session_id}/complete": "ACP seller-backed complete（只回付款指引，不到账）",
     "/shop/{tenant}/acp": "单店 ACP 发现文档（多店同主机时用；域级文档只代表默认店）",
     "/shop/{tenant}/acp/carts": "ACP 建购物车（匿名；只存商品与数量，金额服务端取价）",

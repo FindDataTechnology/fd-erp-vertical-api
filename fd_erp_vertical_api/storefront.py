@@ -653,6 +653,26 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         _rate_check(request.client.host if request.client else "unknown")
         return ok_shell(_acp_session(shop_context(tenant), session_id))
 
+    @app.post("/shop/{tenant}/acp/checkout_sessions/{session_id}")
+    async def acp_update_checkout(tenant: str, session_id: str,
+                                  body: dict[str, Any], request: Request):
+        """ACP update：只改未付款预付单的商品行（重取价、旧提案 superseded）。"""
+        _rate_check(request.client.host if request.client else "unknown")
+        d = shop_context(tenant)
+        items = body.get("line_items") or body.get("items") or []
+        lines = [{"product_code": str(it.get("item_id") or it.get("id") or "").strip(),
+                  "qty": it.get("quantity")}
+                 for it in items if isinstance(it, dict)]
+        buyer = body.get("buyer") or {}
+        ship = {k: buyer.get(k) for k in ("name", "phone", "address") if buyer.get(k)}
+        try:
+            d.orders.amend_prepaid_order(
+                session_id, lines, _today(), channel=settings.retail_channel,
+                ship_to=ship or None, requested_by="acp")
+        except TemplateError as exc:
+            raise adapt_exception(exc) from exc
+        return ok_shell(_acp_session(d, session_id))
+
     @app.post("/shop/{tenant}/acp/checkout_sessions/{session_id}/complete")
     async def acp_complete_checkout(tenant: str, session_id: str,
                                     request: Request):
@@ -713,6 +733,18 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                         "payment instructions; payment is confirmed by the merchant.",
          "inputSchema": {"type": "object", "required": ["session_id"],
                          "properties": {"session_id": {"type": "string"}}}},
+        {"name": "update_checkout_session",
+         "description": "Replace the line items of an unpaid checkout session "
+                        "(repriced server-side).",
+         "inputSchema": {"type": "object", "required": ["session_id", "line_items"],
+                         "properties": {
+                             "session_id": {"type": "string"},
+                             "line_items": {"type": "array", "items": {
+                                 "type": "object",
+                                 "required": ["item_id", "quantity"],
+                                 "properties": {"item_id": {"type": "string"},
+                                                "quantity": {"type": "integer",
+                                                             "minimum": 1}}}}}}},
         {"name": "cancel_checkout_session",
          "description": "Cancel an unpaid checkout session (trace only; no refund).",
          "inputSchema": {"type": "object", "required": ["session_id"],
@@ -856,6 +888,15 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                 elif name == "get_checkout_session":
                     view = _acp_session(d, str(args.get("session_id") or ""))
                 elif name == "complete_checkout_session":
+                    view = _acp_session(d, str(args.get("session_id") or ""))
+                elif name == "update_checkout_session":
+                    items = args.get("line_items") or []
+                    lines = [{"product_code": str(it.get("item_id") or "").strip(),
+                              "qty": it.get("quantity")}
+                             for it in items if isinstance(it, dict)]
+                    d.orders.amend_prepaid_order(
+                        str(args.get("session_id") or ""), lines, _today(),
+                        channel=settings.retail_channel, requested_by="acp")
                     view = _acp_session(d, str(args.get("session_id") or ""))
                 elif name == "cancel_checkout_session":
                     sid = str(args.get("session_id") or "")
