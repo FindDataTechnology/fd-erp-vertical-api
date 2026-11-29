@@ -45,6 +45,9 @@ PUBLISHED_PAGESET_KEYS: tuple[str, ...] = (
 INTERNAL_PAGESET_KEYS: tuple[str, ...] = (
     "supply-chain.fi",
     "supply-chain.wh",
+    # 农业溯源（add-agriculture-traceability-vertical）：行业后台面，
+    # 走内部页集（不进客户端载荷），避免改 paas 的封闭 key 集合。
+    "agriculture.admin",
 )
 
 #: 契约锚：与 paas 客户端 `KNOWN_KEYS` **一字不差**（`tests/test_authz_contract.py` 逐项对拍）。
@@ -93,6 +96,9 @@ INTERNAL_GRANTS: frozenset[str] = frozenset({
     # WH 仓管作业：拍板（过确认门 + 投影 + 过账）。读与写都 MUST NOT 覆盖它——
     # 「能开一张单」与「能让这批货成为账面事实」是两件事，后者动的是对象余额。
     "inventory.confirm",
+    # 农业溯源（agriculture.admin）：看/写台账与导出
+    "agri.read",
+    "agri.write",
 })
 
 #: 服务端实际接受的全部 grant 码（契约锚 + 内部）；授权配置按这一层收敛。

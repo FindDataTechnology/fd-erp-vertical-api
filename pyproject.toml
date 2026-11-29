@@ -13,6 +13,8 @@ authors = [{ name = "FindDataTechnology" }]
 dependencies = [
     "fastapi>=0.110",
     "uvicorn>=0.29",
+    "openpyxl>=3.1",
+    "segno>=1.6",
     "fd-erp-vertical-templates",
 ]
 

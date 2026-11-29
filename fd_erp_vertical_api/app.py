@@ -37,6 +37,7 @@ from .kernel_client import build_kernel_client, ensure_kernel_proxy
 from .logs import access_log_middleware
 from .observability import instrument_middleware
 from .pagesets import PagesetAuth, load_pageset_auth, require_grant
+from .agriculture_face import register_agriculture_face
 from .statements import StatementService
 from .storefront import register_storefront_face
 from .trade import register_trade_face
@@ -69,6 +70,10 @@ SHOP_PATHS: dict[str, str] = {
     "/shop/{tenant}/trade/demands": "询价单：agent 声明需求（不许带价格）",
     "/shop/{tenant}/trade/quotes": "报价：卖方对询价单给出有时效的承诺",
     "/shop/{tenant}/trade/quotes/{quote_ref}/accept": "接受报价 → 订单（成交价取自报价）",
+    # 农业溯源匿名页（add-agriculture-traceability-vertical）：只凭不可枚举令牌读
+    # 白名单字段；路径里的 tenant 与本进程绑定租户比对，不符 404。
+    "/shop/{tenant}/trace/{token}": "农业溯源匿名页（白名单字段）",
+    "/shop/{tenant}/trace/{token}.json": "农业溯源匿名 JSON（调试与页面测试）",
 }
 
 
@@ -859,6 +864,10 @@ def create_app(settings: Settings, kernel=None, *,
     # 交易协商面（change establish-ai-native-trade-discovery 2.x）：卖方面，走
     # 既有 X-ERP-Tenant 头闸（不在 SHOP_PATHS 匿名豁免清单里）。
     register_trade_face(app, settings, app.state.drivers)
+    # 农业溯源（add-agriculture-traceability-vertical）：业务面走内部页集；
+    # 匿名溯源页挂在 /shop/{tenant}/trace/{token}（见 SHOP_PATHS）。
+    register_agriculture_face(app, settings, app.state.drivers,
+                              app.state.pageset_auth)
 
     # 请求计数（路由模板级，见 observability.py）。**必须最后注册**：Starlette 的
     # @app.middleware 是「后注册者在最外层」，放早了会被租户闸包在内侧，于是被闸

@@ -19,6 +19,7 @@ import os
 from dataclasses import dataclass
 from typing import Any
 
+from fd_erp_vertical_templates.agriculture import AgricultureBook
 from fd_erp_vertical_templates.fulfillment import (DemoLogisticsAdapter,
                                                    FulfillmentOrchestrator)
 from fd_erp_vertical_templates.freight import FreightStatementLane
@@ -98,6 +99,8 @@ class Drivers:
     freight: FreightStatementLane
     #: 库存作业车道（入库/出库/调拨/盘点）：事实走拟稿车道，拍板后由 API 侧过门再投影。
     inventory: InventoryLane
+    #: 农业溯源台账（add-agriculture-traceability-vertical）：档案/作业/批次/匿名展示。
+    agriculture: AgricultureBook
     #: 口径册（成本/预算/资产/合并的管理口径唯一出处）：变更走确认车道。
     policy: PolicyBook
     #: 成本计价（对已确认事实重放；方法由口径选）。
@@ -195,6 +198,7 @@ def build_drivers(settings: Settings, kernel) -> Drivers:
     # 库存作业车道先建：售后处置完成态要核「绑定单据是否已过确认门」，
     # 数量事实由本车道产生，处置面不造库存。
     inventory = InventoryLane(settings.tenant_id, data_dir, kernel)
+    agriculture = AgricultureBook(settings.tenant_id, data_dir)
     aftersales = AfterSalesOrchestrator(settings.tenant_id, data_dir, master,
                                         orders=orders, kernel=kernel,
                                         inventory=inventory)
@@ -289,7 +293,8 @@ def build_drivers(settings: Settings, kernel) -> Drivers:
                    orders=orders, aftersales=aftersales, crm=crm,
                    invoices=invoices, procurement=procurement, trade=trade,
                    fulfillment=fulfillment, freight=freight,
-                   inventory=inventory, policy=policy, cost=cost, assets=assets,
+                   inventory=inventory, agriculture=agriculture,
+                   policy=policy, cost=cost, assets=assets,
                    budget=budget, invoice_receipts=invoice_receipts,
                    statements=statements, receivables=receivables,
                    payables=payables, periods=period_book,
