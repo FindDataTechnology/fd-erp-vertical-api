@@ -18,14 +18,16 @@ loop」；把一条新公开路由塞进它的租户闸/契约审计（SHOP_PATH
 from __future__ import annotations
 
 import json
+import time as _time
 import uuid
 from typing import Any, Callable, Protocol
 
 from fastapi import FastAPI, Request
-from fastapi.responses import Response
+from fastapi.responses import StreamingResponse
 
 PROTOCOL_VERSION = "1.0"
 INLINE_TEXT_LIMIT = 280  # shortcut: 事件整体一次性返回（非真流式），够试点用；要真流式再换 StreamingResponse
+RESOLVED_TTL = 3600  # 幂等去重窗口（秒）
 
 
 class TradeBackend(Protocol):
@@ -97,6 +99,18 @@ class AguiTradeAgent:
 
     def __init__(self, backend: TradeBackend):
         self.backend = backend
+        # 幂等去重：已处理过的 interrupt → 时间戳（防重复 resume 重复下单）。
+        # shortcut: 仅单进程内存态（重启/多副本不共享）；正式化换成持久去重表。
+        self._resolved: dict[str, float] = {}
+
+    def _replayed(self, iid: str) -> bool:
+        ts = self._resolved.get(iid)
+        if ts is None:
+            return False
+        if _time.time() - ts > RESOLVED_TTL:
+            self._resolved.pop(iid, None)
+            return False
+        return True
 
     def handle(self, data: dict) -> list[dict]:
         thread_id = str(data.get("threadId") or uuid.uuid4())
@@ -124,7 +138,14 @@ class AguiTradeAgent:
             events.append(run_error(thread_id, run_id,
                                     "resume 未引用本线程的待决 interrupt"))
             return events
-        return self._accept(events, thread_id, run_id, parent, ctx)
+        if self._replayed(expected):
+            events += text_message(run_id + "-msg", "该批准已处理过，未重复下单。")
+            events.append(run_finished(thread_id, run_id,
+                                       {"type": "success",
+                                        "result": {"accepted": True,
+                                                   "replayed": True}}))
+            return events
+        return self._accept(events, thread_id, run_id, parent, ctx, expected)
 
     def _propose(self, events, thread_id, ctx):
         ctx = {k: ctx.get(k) for k in
@@ -144,7 +165,7 @@ class AguiTradeAgent:
         }))
         return events
 
-    def _accept(self, events, thread_id, run_id, parent, ctx):
+    def _accept(self, events, thread_id, run_id, parent, ctx, iid):
         quote_ref = str(ctx.get("quoteRef") or "")
         if not quote_ref:
             events.append(run_error(thread_id, run_id, "缺少 quoteRef，无法下单"))
@@ -173,6 +194,7 @@ class AguiTradeAgent:
                        "toolCallId": call_id, "role": "tool",
                        "content": json.dumps(result, ensure_ascii=False)})
         order_ref = result.get("order_ref") or result.get("data", {}).get("order_ref")
+        self._resolved[iid] = _time.time()  # 下单成功才登记，失败可重试
         events.append(state_delta([{"op": "add", "path": "/orderRef",
                                     "value": order_ref}]))
         outcome = {"type": "success", "result": result}
@@ -186,13 +208,18 @@ class AguiTradeAgent:
 # 编码（SSE 或 NDJSON，按 Accept 头）
 # --------------------------------------------------------------------------- #
 
-def encode(events: list[dict], accept: str = "") -> tuple[str, str]:
+def encode_chunks(events: list[dict], accept: str = "") -> tuple[str, list[str]]:
+    """按事件切块（供流式输出）；encode() 用其 join 得整段。"""
     if "text/event-stream" in (accept or ""):
-        body = "".join(f"data: {json.dumps(e, ensure_ascii=False)}\n\n"
-                       for e in events)
-        return "text/event-stream", body
-    body = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in events)
-    return "application/x-ndjson", body
+        return "text/event-stream", [
+            f"data: {json.dumps(e, ensure_ascii=False)}\n\n" for e in events]
+    return "application/x-ndjson", [
+        json.dumps(e, ensure_ascii=False) + "\n" for e in events]
+
+
+def encode(events: list[dict], accept: str = "") -> tuple[str, str]:
+    ct, chunks = encode_chunks(events, accept)
+    return ct, "".join(chunks)
 
 
 # --------------------------------------------------------------------------- #
@@ -255,6 +282,11 @@ def build_agui_app(backend: TradeBackend):
     agent = AguiTradeAgent(backend)
     app = FastAPI(title="fd-erp agui pilot")
 
+    @app.get("/health")
+    async def health():
+        return {"ok": True, "name": "fd-erp-agui",
+                "protocolVersion": PROTOCOL_VERSION}
+
     @app.post("/agui/agent")
     async def run(request: Request):
         try:
@@ -268,8 +300,8 @@ def build_agui_app(backend: TradeBackend):
         except Exception as exc:  # noqa: BLE001
             events = [run_error(str(data.get("threadId") or ""),
                                 str(data.get("runId") or ""), str(exc))]
-        content_type, body = encode(events, request.headers.get("accept", ""))
-        return Response(content=body, media_type=content_type)
+        content_type, chunks = encode_chunks(events, request.headers.get("accept", ""))
+        return StreamingResponse(iter(chunks), media_type=content_type)
 
     return app
 
