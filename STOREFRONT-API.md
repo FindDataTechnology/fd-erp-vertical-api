@@ -122,6 +122,10 @@ complete（seller-backed：只回付款指引，不到账）。
 | POST | `/shop/{tenant}/acp/checkout_sessions/{session_id}/cancel` | 无（仅取消未付款单） | 匿名 |
 | POST | `/shop/{tenant}/merchant/orders/{order_ref}/cancel` | 商家令牌 | 商家 |
 | POST | `/shop/{tenant}/merchant/orders/{order_ref}/refund` | 商家令牌 | 商家 |
+| GET | `/shop/{tenant}/merchant/changes` | 商家令牌 | 商家 |
+| POST | `/shop/{tenant}/merchant/changes` | 商家令牌 | 商家 |
+| POST | `/shop/{tenant}/merchant/changes/{change_id}/apply` | 商家令牌 | 商家 |
+| POST | `/shop/{tenant}/merchant/changes/{change_id}/discard` | 商家令牌 | 商家 |
 | POST | `/shop/{tenant}/acp/mcp` | 无（JSON-RPC：initialize/tools/list/tools/call） | 匿名 |
 
 - 发现文档 `/.well-known/acp.json`：`protocol` + `api_base_url` + `transports=[rest,mcp]` +
@@ -136,6 +140,13 @@ complete（seller-backed：只回付款指引，不到账）。
   规范里 cart→checkout 转换是推迟项，本实现也不做转换。
 - 会话 id = 订单号；金额服务端取价；`complete` **不写任何到账事实**，到账仍由商家令牌登记。
 - 只声明并实现三个 MCP 工具；未知工具返回 -32602，未知方法 -32601。
+
+## 2.B.2 商家变更暂存（change `merchant-write-lane`）
+
+- 两类写动作：`price`（零售价）与 `listing`（商品上下架）；**先 stage、人工 apply**。
+- stage 只写 `data_dir/merchant-changes-<tenant>.json`，不碰线上；
+  apply 调既有确认车道（`add_rule→confirm_rule` / `set_lifecycle→confirm_request`）。
+- 库存/促销/campaign 没有暂存车道：调用方如实返回 `ChangeNotApplicable` 语义。
 
 ## 2.D 店面资料与装修（change `merchant-storefront-theming`）
 

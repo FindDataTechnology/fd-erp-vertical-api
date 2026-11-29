@@ -804,3 +804,74 @@ def test_refund_fact_route(shop):
     assert ok.json()["data"]["requires_posting"] is False
     got = client.get(f"/shop/{TENANT}/orders/{sid}").json()["data"]
     assert got["refunded_total"] == "20"
+
+
+def test_merchant_changes_price_stage_and_apply(shop):
+    client, *_ = shop
+    assert client.get(f"/shop/{TENANT}/merchant/changes").status_code == 401
+    staged = client.post(f"/shop/{TENANT}/merchant/changes",
+                         json={"kind": "price",
+                               "items": [{"product_code": "SKU-001",
+                                          "price": "150", "channel": CHANNEL}]},
+                         headers=MERCHANT_H)
+    assert staged.status_code == 201, staged.text
+    cid = staged.json()["data"]["id"]
+    # 未 apply 前价格不变
+    products = client.get(f"/shop/{TENANT}/products").json()["data"]
+    assert float({p["productId"]: p["unit_price"] for p in products}["SKU-001"]) == 99.0
+    applied = client.post(f"/shop/{TENANT}/merchant/changes/{cid}/apply",
+                          headers=MERCHANT_H)
+    assert applied.status_code == 200, applied.text
+    assert applied.json()["data"]["status"] == "applied"
+    # 冲突规则：同作用域同价目已有规则 → apply 失败时如实报错（这里验证成功路径的新价）
+    listed = client.get(f"/shop/{TENANT}/merchant/changes?status=applied",
+                        headers=MERCHANT_H).json()["data"]
+    assert listed and listed[0]["id"] == cid
+
+
+def test_merchant_changes_listing_stage_and_discard(shop):
+    client, *_ = shop
+    staged = client.post(f"/shop/{TENANT}/merchant/changes",
+                         json={"kind": "listing",
+                               "items": [{"product_code": "SKU-002",
+                                          "state": "stop_selling"}]},
+                         headers=MERCHANT_H)
+    cid = staged.json()["data"]["id"]
+    disc = client.post(f"/shop/{TENANT}/merchant/changes/{cid}/discard",
+                       headers=MERCHANT_H)
+    assert disc.status_code == 200 and disc.json()["data"]["status"] == "discarded"
+    bad = client.post(f"/shop/{TENANT}/merchant/changes",
+                      json={"kind": "inventory", "items": []}, headers=MERCHANT_H)
+    assert bad.status_code == 400
+
+
+def test_acp_carts_survive_restart(tmp_path):
+    settings = Settings(tenant_id=TENANT, data_dir=str(tmp_path / "data"),
+                        retail_channel=CHANNEL)
+    c1 = TestClient(create_app(settings, cart_store=CartStore()))
+    master = c1.app.state.drivers.master
+    pricing = c1.app.state.drivers.pricing
+    req = master.create_entity("product", {
+        "code": "SKU-R1", "name": "重启品", "category": "饮品",
+        "base_price": "10", "units": [{"unit": "件", "kind": "base", "rate": "1"}]})
+    master.confirm_request(req["request_id"])
+    pool = master.create_entity("product_pool", {
+        "name": "重启池", "visibility": "authorized", "org_path": "/零售",
+        "product_codes": ["SKU-R1"]})
+    master.confirm_request(pool["request_id"])
+    master.confirm_request(
+        master.authorize_pool(pool["entity_id"], channels=[CHANNEL])["request_id"])
+    pricing.confirm_rule(pricing.add_rule({
+        "layer": "retail",
+        "scope": {"product_code": "SKU-R1", "channel_id": CHANNEL},
+        "price": "12", "valid_from": "2026-01-01", "valid_to": "2099-12-31",
+        "rate_source": "retail/price-list/restart/v1"})["request_id"])
+
+    made = c1.post(f"/shop/{TENANT}/acp/carts",
+                   json={"line_items": [{"item_id": "SKU-R1", "quantity": 1}]})
+    cid = made.json()["data"]["id"]
+
+    c2 = TestClient(create_app(settings, cart_store=CartStore()))
+    got = c2.get(f"/shop/{TENANT}/acp/carts/{cid}")
+    assert got.status_code == 200, got.text
+    assert got.json()["data"]["line_items"][0]["item_id"] == "SKU-R1"

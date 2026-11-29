@@ -57,6 +57,7 @@ from fd_erp_vertical_templates.orchestration import (AfterSalesOrchestrator,
                                                      OrderOrchestrator,
                                                      ProcurementOrchestrator)
 from fd_erp_vertical_templates.negotiation import TradeDesk
+from fd_erp_vertical_templates.merchant_changes import ChangeStore
 from fd_erp_vertical_templates.pricing import PricingRuleBook
 from fd_erp_vertical_templates.reports import ThresholdEvaluator
 from fd_erp_vertical_templates.wms_sync import DemoWmsAdapter, WmsSnapshotAdapter
@@ -107,6 +108,8 @@ class Drivers:
     labor: LaborBook
     #: 会员与储值（deepen-restaurant-chain-template）：主数据/余额/积分。
     membership: MembershipBook
+    #: 商家变更暂存（change merchant-write-lane）：改价/上下架先 stage，人工 apply。
+    merchant_changes: ChangeStore
     #: 口径册（成本/预算/资产/合并的管理口径唯一出处）：变更走确认车道。
     policy: PolicyBook
     #: 成本计价（对已确认事实重放；方法由口径选）。
@@ -314,6 +317,7 @@ def build_drivers(settings: Settings, kernel) -> Drivers:
                    opening=opening, fx_revaluation=fx_revaluation,
                    books=books, closing=closing,
                    month_end=month_end,
+                   merchant_changes=ChangeStore(settings.tenant_id, data_dir),
                    wms=wms, disposal=disposal, kernel=kernel)
 
 

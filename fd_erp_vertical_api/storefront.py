@@ -20,6 +20,7 @@ import hashlib
 import hmac
 import json
 import uuid
+from pathlib import Path
 from datetime import date
 from typing import Any
 
@@ -416,6 +417,7 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             "currency": (ev.get("payload") or {}).get("currency"),
             "payment_state": "received" if ref in paid else "awaiting_payment",
             "fulfillment_state": "handed_off" if ref in handoffs else "unfulfilled",
+            "refunded_total": _refunded_total(events, ref),
         } for ref, ev in latest.items()]
         rows.sort(key=lambda r: str(r.get("ordered_at") or ""), reverse=True)
         return list_shell(rows, offset=offset, limit=limit)
@@ -550,6 +552,57 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         write_theme_file(settings.data_dir, body)
         return ok_shell({"saved": True, "theme": _resolved_theme()})
 
+    # ---- 商家变更暂存（change merchant-write-lane）----
+
+    @app.get("/shop/{tenant}/merchant/changes")
+    async def merchant_changes_list(tenant: str, request: Request,
+                                    status: str | None = None):
+        _require_merchant(request)
+        d = shop_context(tenant)
+        return ok_shell(d.merchant_changes.list(status=status))
+
+    @app.post("/shop/{tenant}/merchant/changes", status_code=201)
+    async def merchant_changes_stage(tenant: str, body: dict[str, Any],
+                                     request: Request):
+        _require_merchant(request)
+        d = shop_context(tenant)
+        items = body.get("items") or []
+        for it in items:
+            if isinstance(it, dict) and not it.get("channel"):
+                it["channel"] = settings.retail_channel
+        try:
+            change = d.merchant_changes.stage(
+                str(body.get("kind") or ""), items,
+                note=body.get("note"), requested_by=str(body.get("requestedBy") or "merchant"))
+        except TemplateError as exc:
+            raise adapt_exception(exc) from exc
+        return ok_shell(change)
+
+    @app.post("/shop/{tenant}/merchant/changes/{change_id}/apply")
+    async def merchant_changes_apply(tenant: str, change_id: str, request: Request,
+                                     body: dict[str, Any] | None = None):
+        _require_merchant(request)
+        d = shop_context(tenant)
+        try:
+            out = d.merchant_changes.apply(
+                change_id, master=d.master, pricing=d.pricing,
+                decided_by=str((body or {}).get("decidedBy") or "merchant"))
+        except TemplateError as exc:
+            raise adapt_exception(exc) from exc
+        return ok_shell(out)
+
+    @app.post("/shop/{tenant}/merchant/changes/{change_id}/discard")
+    async def merchant_changes_discard(tenant: str, change_id: str, request: Request,
+                                       body: dict[str, Any] | None = None):
+        _require_merchant(request)
+        d = shop_context(tenant)
+        try:
+            out = d.merchant_changes.discard(
+                change_id, decided_by=str((body or {}).get("decidedBy") or "merchant"))
+        except TemplateError as exc:
+            raise adapt_exception(exc) from exc
+        return ok_shell(out)
+
     # ---- ACP checkout（change acp-checkout-surface）----
     # 外部 AI 买家经 ACP 建会话（= 预付单）、查状态、complete 拿付款指引。
     # 三条硬纪律：金额只由服务端取价；到账仍只能由商家写入；未实现的动作不声明。
@@ -669,6 +722,7 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         view = _acp_session(d, out["order_ref"])
         if cart_id:
             _ACP_CARTS.pop((tenant, cart_id), None)   # 篮已转单，按规范无状态机
+            _save_carts()
         if idem:
             _ORDER_IDEMPOTENCY["acp:" + idem] = view
         return view
@@ -807,6 +861,35 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         return {"jsonrpc": "2.0", "id": rid, "error": err}
 
     # ---- ACP carts（change acp-carts）：只存商品与数量，金额由服务端取价 ----
+    # 持久化到 data_dir/acp-carts-<tenant>.json（原子写）；7 天过期。规范允许 cart 非订单。
+
+    _CART_TTL_SECONDS = 7 * 24 * 3600
+
+    def _carts_path():
+        return Path(settings.data_dir) / f"acp-carts-{settings.tenant_id}.json"
+
+    def _load_carts() -> None:
+        import time
+        try:
+            body = json.loads(_carts_path().read_text(encoding="utf-8"))
+        except (FileNotFoundError, OSError, json.JSONDecodeError):
+            return
+        now = time.time()
+        for cart in body.get("carts") or []:
+            if now - float(cart.get("created_at") or 0) <= _CART_TTL_SECONDS:
+                _ACP_CARTS[(settings.tenant_id, cart["id"])] = cart
+
+    def _save_carts() -> None:
+        import os as _os
+        rows = [c for (t, _id), c in _ACP_CARTS.items() if t == settings.tenant_id]
+        path = _carts_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = Path(str(path) + ".tmp")
+        tmp.write_text(json.dumps({"tenant_id": settings.tenant_id, "carts": rows},
+                                  ensure_ascii=False) + "\n", encoding="utf-8")
+        _os.replace(tmp, path)
+
+    _load_carts()
 
     def _acp_cart_view(d: Drivers, cart: dict[str, Any]) -> dict[str, Any]:
         day = _today()
@@ -858,11 +941,14 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         _rate_check(request.client.host if request.client else "unknown")
         d = shop_context(tenant)
         lines = _acp_cart_lines(body)
-        cart = {"id": "cart-" + uuid.uuid4().hex[:16], "lines": lines}
+        import time
+        cart = {"id": "cart-" + uuid.uuid4().hex[:16], "lines": lines,
+                "created_at": time.time()}
         _acp_cart_view(d, cart)  # 先校验可售，再入库
         if len(_ACP_CARTS) >= _ACP_CART_MAX:
             _ACP_CARTS.pop(next(iter(_ACP_CARTS)))
         _ACP_CARTS[(tenant, cart["id"])] = cart
+        _save_carts()
         return ok_shell(_acp_cart_view(d, cart))
 
     @app.get("/shop/{tenant}/acp/carts/{cart_id}")
@@ -879,6 +965,7 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         cart = _cart_of(tenant, cart_id)
         cart["lines"] = _acp_cart_lines(body)
         _acp_cart_view(d, cart)
+        _save_carts()
         return ok_shell(_acp_cart_view(d, cart))
 
     @app.post("/shop/{tenant}/acp/carts/{cart_id}/cancel")
@@ -888,6 +975,7 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         cart = _cart_of(tenant, cart_id)
         view = _acp_cart_view(d, cart)
         _ACP_CARTS.pop((tenant, cart_id), None)
+        _save_carts()
         return ok_shell({**view, "canceled": True})
 
     @app.get("/shop/{tenant}/acp")
