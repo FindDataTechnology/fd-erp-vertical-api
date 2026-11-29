@@ -114,10 +114,16 @@ complete（seller-backed：只回付款指引，不到账）。
 | GET | `/shop/{tenant}/acp/checkout_sessions/{session_id}` | 无（凭不透明会话号） | 匿名 |
 | POST | `/shop/{tenant}/acp/checkout_sessions/{session_id}/complete` | 无（seller-backed） | 匿名 |
 | GET | `/shop/{tenant}/acp` | 无（单店发现文档） | 匿名 |
+| POST | `/shop/{tenant}/acp/carts` | 无（匿名；只存商品与数量） | 匿名 |
+| GET | `/shop/{tenant}/acp/carts/{cart_id}` | 无（凭不透明 id） | 匿名 |
+| PUT | `/shop/{tenant}/acp/carts/{cart_id}` | 无（整份替换行） | 匿名 |
+| POST | `/shop/{tenant}/acp/carts/{cart_id}/cancel` | 无（取消并返回最终态） | 匿名 |
 | POST | `/shop/{tenant}/acp/mcp` | 无（JSON-RPC：initialize/tools/list/tools/call） | 匿名 |
 
 - 发现文档 `/.well-known/acp.json`：`protocol` + `api_base_url` + `transports=[rest,mcp]` +
-  `capabilities.services=["checkout"]`；不声明 carts/feed/update/cancel（未实现）。
+  `capabilities.services=["checkout","carts"]`；feed/update/cancel checkout 仍未实现、不声明。
+- carts：进程内、每租户一份、无状态机（存在或 404）；只存 item_id/quantity，金额服务端取价；
+  规范里 cart→checkout 转换是推迟项，本实现也不做转换。
 - 会话 id = 订单号；金额服务端取价；`complete` **不写任何到账事实**，到账仍由商家令牌登记。
 - 只声明并实现三个 MCP 工具；未知工具返回 -32602，未知方法 -32601。
 

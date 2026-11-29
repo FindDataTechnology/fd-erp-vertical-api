@@ -564,8 +564,7 @@ def test_acp_discovery_declares_only_implemented(tmp_path):
     data = got.json()
     assert data["protocol"]["name"] == "acp"
     assert set(data["transports"]) == {"rest", "mcp"}
-    assert data["capabilities"]["services"] == ["checkout"]
-    assert "carts" not in data["capabilities"]["services"]
+    assert set(data["capabilities"]["services"]) == {"checkout", "carts"}
     assert data["api_base_url"].endswith(f"/shop/{TENANT}/acp")
 
 
@@ -643,7 +642,7 @@ def test_acp_store_discovery(shop):
     got = client.get(f"/shop/{TENANT}/acp").json()["data"]
     assert got["seller"]["id"] == TENANT
     assert got["api_base_url"].endswith(f"/shop-api/shop/{TENANT}/acp")
-    assert got["capabilities"]["services"] == ["checkout"]
+    assert set(got["capabilities"]["services"]) == {"checkout", "carts"}
 
 
 def test_merchant_theme_delete_restores_env(tmp_path):
@@ -659,3 +658,29 @@ def test_merchant_theme_delete_restores_env(tmp_path):
     assert theme["source"] == "env" and theme["preset"] == "corner-shop"
     again = client.delete(f"/shop/{TENANT}/merchant/theme", headers=MERCHANT_H)
     assert again.json()["data"]["deleted"] is False
+
+
+def test_acp_carts_lifecycle(shop):
+    client, *_ = shop
+    made = client.post(f"/shop/{TENANT}/acp/carts",
+                       json={"line_items": [{"item_id": "SKU-001", "quantity": 2}]})
+    assert made.status_code == 201, made.text
+    cart = made.json()["data"]
+    cid = cart["id"]
+    assert cart["line_items"][0]["unit_amount"] == 9900
+    assert cart["totals"][-1]["amount"] == 19800
+
+    got = client.get(f"/shop/{TENANT}/acp/carts/{cid}").json()["data"]
+    assert got["line_items"][0]["quantity"] == 2
+
+    upd = client.put(f"/shop/{TENANT}/acp/carts/{cid}",
+                     json={"line_items": [{"item_id": "SKU-001", "quantity": 1}]})
+    assert upd.json()["data"]["totals"][-1]["amount"] == 9900
+
+    bad = client.post(f"/shop/{TENANT}/acp/carts",
+                      json={"line_items": [{"item_id": "SKU-NOPE", "quantity": 1}]})
+    assert bad.status_code == 400
+
+    cancel = client.post(f"/shop/{TENANT}/acp/carts/{cid}/cancel")
+    assert cancel.status_code == 200 and cancel.json()["data"]["canceled"] is True
+    assert client.get(f"/shop/{TENANT}/acp/carts/{cid}").status_code == 404

@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import uuid
 from datetime import date
 from typing import Any
 
@@ -42,6 +43,11 @@ from .errors import ApiError, adapt_exception
 #: 在编排层用订单号，这里只挡「客户端超时重试」这一类重复提交。
 #: shortcut: 多副本时各进程各一份，须换共享存储或让网关做幂等。
 _ORDER_IDEMPOTENCY: dict[str, dict[str, Any]] = {}
+
+#: ACP 购物车（change acp-carts）：进程内、每租户一份，无状态机（规范：cart 只有存在/404）。
+#: shortcut: 重启即失；ACP cart 明确不是订单，转换到 checkout 在规范里也是推迟项。
+_ACP_CARTS: dict[tuple[str, str], dict[str, Any]] = {}
+_ACP_CART_MAX = 1000
 
 
 def _today() -> str:
@@ -655,6 +661,90 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             err["data"] = data
         return {"jsonrpc": "2.0", "id": rid, "error": err}
 
+    # ---- ACP carts（change acp-carts）：只存商品与数量，金额由服务端取价 ----
+
+    def _acp_cart_view(d: Drivers, cart: dict[str, Any]) -> dict[str, Any]:
+        day = _today()
+        rows, total = [], 0.0
+        for ln in cart["lines"]:
+            price = _retail_price(d, ln["item_id"], day)
+            if price is None:
+                raise ApiError("INVALID_ARGUMENT",
+                               f"商品不可售：{ln['item_id']}",
+                               detail={"item_id": ln["item_id"]})
+            unit = float(price["unit_price"])
+            total += unit * ln["quantity"]
+            rows.append({"id": f"{cart['id']}:{ln['item_id']}",
+                         "item_id": ln["item_id"], "quantity": ln["quantity"],
+                         "unit_amount": int(round(unit * 100)),
+                         "currency": price["currency"]})
+        amount = int(round(total * 100))
+        return {"id": cart["id"], "line_items": rows,
+                "currency": settings.base_currency,
+                "totals": [{"type": "subtotal", "amount": amount},
+                           {"type": "total", "amount": amount}]}
+
+    def _acp_cart_lines(body: dict[str, Any]) -> list[dict[str, Any]]:
+        items = body.get("line_items") or body.get("items") or []
+        if not isinstance(items, list) or not items:
+            raise ApiError("INVALID_ARGUMENT", "line_items 须为非空数组",
+                           detail={"missing": "line_items"})
+        lines = []
+        for it in items:
+            if not isinstance(it, dict):
+                raise ApiError("INVALID_ARGUMENT", "line_item 须为对象")
+            code = str(it.get("item_id") or it.get("id") or "").strip()
+            qty = it.get("quantity")
+            if not code or not isinstance(qty, int) or qty < 1:
+                raise ApiError("INVALID_ARGUMENT",
+                               "line_item 须含 item_id 与正整数 quantity",
+                               detail={"item": it})
+            lines.append({"item_id": code, "quantity": qty})
+        return lines
+
+    def _cart_of(tenant: str, cart_id: str) -> dict[str, Any]:
+        cart = _ACP_CARTS.get((tenant, cart_id))
+        if cart is None:
+            raise ApiError("NOT_FOUND", "购物车不存在", detail={})
+        return cart
+
+    @app.post("/shop/{tenant}/acp/carts", status_code=201)
+    async def acp_cart_create(tenant: str, body: dict[str, Any], request: Request):
+        _rate_check(request.client.host if request.client else "unknown")
+        d = shop_context(tenant)
+        lines = _acp_cart_lines(body)
+        cart = {"id": "cart-" + uuid.uuid4().hex[:16], "lines": lines}
+        _acp_cart_view(d, cart)  # 先校验可售，再入库
+        if len(_ACP_CARTS) >= _ACP_CART_MAX:
+            _ACP_CARTS.pop(next(iter(_ACP_CARTS)))
+        _ACP_CARTS[(tenant, cart["id"])] = cart
+        return ok_shell(_acp_cart_view(d, cart))
+
+    @app.get("/shop/{tenant}/acp/carts/{cart_id}")
+    async def acp_cart_get(tenant: str, cart_id: str, request: Request):
+        _rate_check(request.client.host if request.client else "unknown")
+        d = shop_context(tenant)
+        return ok_shell(_acp_cart_view(d, _cart_of(tenant, cart_id)))
+
+    @app.put("/shop/{tenant}/acp/carts/{cart_id}")
+    async def acp_cart_update(tenant: str, cart_id: str, body: dict[str, Any],
+                              request: Request):
+        _rate_check(request.client.host if request.client else "unknown")
+        d = shop_context(tenant)
+        cart = _cart_of(tenant, cart_id)
+        cart["lines"] = _acp_cart_lines(body)
+        _acp_cart_view(d, cart)
+        return ok_shell(_acp_cart_view(d, cart))
+
+    @app.post("/shop/{tenant}/acp/carts/{cart_id}/cancel")
+    async def acp_cart_cancel(tenant: str, cart_id: str, request: Request):
+        _rate_check(request.client.host if request.client else "unknown")
+        d = shop_context(tenant)
+        cart = _cart_of(tenant, cart_id)
+        view = _acp_cart_view(d, cart)
+        _ACP_CARTS.pop((tenant, cart_id), None)
+        return ok_shell({**view, "canceled": True})
+
     @app.get("/shop/{tenant}/acp")
     async def acp_store_discovery(tenant: str, request: Request):
         """单店发现（域级发现只代表默认店；多店同主机时用这个）。"""
@@ -668,7 +758,7 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                        "name": (settings.storefront_title or tenant)},
             "api_base_url": f"{base}/shop-api/shop/{tenant}/acp",
             "transports": ["rest", "mcp"],
-            "capabilities": {"services": ["checkout"],
+            "capabilities": {"services": ["checkout", "carts"],
                              "supported_currencies": [settings.base_currency]},
         })
 
