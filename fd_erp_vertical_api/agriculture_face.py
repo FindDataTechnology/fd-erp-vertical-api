@@ -98,9 +98,11 @@ def register_agriculture_face(app, settings, d: Drivers, auth: PagesetAuth) -> N
     async def agri_create_operation(body: dict[str, Any],
                                     ctx: dict = Depends(agri_route("agri.write"))):
         kind = str(body.get("kind") or "").strip()
-        payload = {k: v for k, v in body.items() if k != "kind"}
+        payload = {k: v for k, v in body.items()
+                   if k not in ("kind", "client_ref")}
         return ok_shell(_run(_book().record_operation, kind, payload,
-                             by=ctx["staff"]))
+                             by=ctx["staff"],
+                             client_ref=body.get("client_ref")))
 
     @app.get("/erp/agriculture/v1/operations")
     async def agri_list_operations(request: Request,

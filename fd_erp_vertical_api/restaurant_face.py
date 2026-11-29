@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from fastapi import Depends, Request
@@ -21,10 +22,29 @@ PAGESET = "restaurant.admin"
 STAFF_HEADER = "X-ERP-Staff"
 
 
+def _domain_of(path: str) -> str:
+    if "/labor/" in path:
+        return "labor_scheduling"
+    if "/procurement/" in path:
+        return "procurement"
+    if "/recipes" in path or "/work-orders" in path:
+        return "central_kitchen"
+    if "/members" in path or "/points-rules" in path:
+        return "membership"
+    return ""
+
+
 def register_restaurant_face(app, settings, d: Drivers, auth: PagesetAuth) -> None:
+    disabled = {x.strip() for x in
+                (os.environ.get("RESTAURANT_DISABLED_DOMAINS") or "").split(",")
+                if x.strip()}
+
     def route(grant: str):
         def _dep(request: Request) -> dict[str, Any]:
             request.state.erp_grant = grant
+            domain = _domain_of(request.url.path)
+            if domain and domain in disabled:
+                raise ApiError("NOT_FOUND", "该行业域未启用")
             require_grant(auth, PAGESET, grant)
             staff = request.headers.get(STAFF_HEADER, "").strip()
             if not staff:

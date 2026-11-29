@@ -119,3 +119,26 @@ def test_no_payment_payroll_or_withdrawal_surfaces(client):
                  "/erp/restaurant/v1/members/MEM-1/withdraw"):
         r = client.post(path, headers=H, json={})
         assert r.status_code == 404, (path, r.status_code)
+
+
+def test_domain_switch_disables_routes(monkeypatch, tmp_path):
+    monkeypatch.setenv("RESTAURANT_DISABLED_DOMAINS", "labor_scheduling")
+    settings = Settings(tenant_id=TENANT,
+                        database_url="postgresql://127.0.0.1:1/none",
+                        base_currency="CNY", data_dir=str(tmp_path / "data2"),
+                        pageset_auth_json=json.dumps(
+                            {"restaurant.admin": ["restaurant.read",
+                                                  "restaurant.write"]}))
+    app = create_app(settings, InProcessKernelClient(settings),
+                     pageset_auth=load_pageset_auth(
+                         inline_json=settings.pageset_auth_json),
+                     cart_store=CartStore())
+    c = TestClient(app)
+    r = c.post("/erp/restaurant/v1/labor/shifts", headers=H, json={
+        "store": "S1", "name": "早班", "start": "09:00", "end": "17:00"})
+    assert r.status_code == 404
+    # 其他域仍可用
+    r = c.post("/erp/restaurant/v1/recipes", headers=H, json={
+        "product": "X", "output_qty": "1", "yield_rate": "1",
+        "components": [{"sku": "RM", "qty": "1"}]})
+    assert r.status_code == 200
