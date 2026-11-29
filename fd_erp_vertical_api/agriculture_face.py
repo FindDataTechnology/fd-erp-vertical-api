@@ -1,6 +1,6 @@
 """农业溯源 REST 面（change: add-agriculture-traceability-vertical P0）。
 
-- 业务面走内部页集 `agriculture.admin`（grant `agri.read` / `agri.write`），
+- 业务面走页集 `agriculture.entry`（grant `agri.read` / `agri.write`），
   不进客户端页集载荷；经办人用 `X-ERP-Staff` 留痕。
 - 匿名溯源页挂在店面公开路由 `/shop/{tenant}/trace/{token}`（与匿名商品同一
   身份模型：路径里的 tenant 必须等于本进程租户，否则 404）。
@@ -23,7 +23,7 @@ from .envelope import list_shell, ok_shell
 from .errors import ApiError, adapt_exception
 from .pagesets import PagesetAuth, require_grant
 
-PAGESET_AGRI = "agriculture.admin"
+PAGESET_AGRI = "agriculture.entry"
 TENANT_HEADER = "X-ERP-Tenant"
 STAFF_HEADER = "X-ERP-Staff"
 

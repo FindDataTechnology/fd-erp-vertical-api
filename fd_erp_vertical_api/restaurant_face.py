@@ -1,6 +1,6 @@
 """餐饮/中央厨房 REST 面（change: deepen-restaurant-chain-template 切片）。
 
-内部页集 `restaurant.admin`（`restaurant.read` / `restaurant.write`），不进客户端载荷：
+页集 `restaurant.ops`（`restaurant.read` / `restaurant.write`），与 paas registry 同名：
 先交付配方、工单与采购三方匹配接口，页面集随后。
 """
 from __future__ import annotations
@@ -18,7 +18,7 @@ from .envelope import list_shell, ok_shell
 from .errors import ApiError, adapt_exception
 from .pagesets import PagesetAuth, require_grant
 
-PAGESET = "restaurant.admin"
+PAGESET = "restaurant.ops"
 STAFF_HEADER = "X-ERP-Staff"
 
 

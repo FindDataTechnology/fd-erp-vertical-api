@@ -23,7 +23,7 @@ def client(tmp_path):
                         database_url="postgresql://127.0.0.1:1/none",
                         base_currency="CNY", data_dir=str(tmp_path / "data"),
                         pageset_auth_json=json.dumps(
-                            {"agriculture.admin": ["agri.read", "agri.write"]}))
+                            {"agriculture.entry": ["agri.read", "agri.write"]}))
     app = create_app(settings, InProcessKernelClient(settings),
                      pageset_auth=load_pageset_auth(
                          inline_json=settings.pageset_auth_json),

@@ -906,7 +906,7 @@ def create_app(settings: Settings, kernel=None, *,
     # 匿名溯源页挂在 /shop/{tenant}/trace/{token}（见 SHOP_PATHS）。
     register_agriculture_face(app, settings, app.state.drivers,
                               app.state.pageset_auth)
-    # 餐饮/中央厨房（deepen-restaurant-chain-template）：内部页集 restaurant.admin。
+    # 餐饮/中央厨房（deepen-restaurant-chain-template）：页集 restaurant.ops。
     register_restaurant_face(app, settings, app.state.drivers,
                              app.state.pageset_auth)
 

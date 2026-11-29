@@ -9,7 +9,8 @@ from .conftest import TENANT, _h
 
 # paas/miniapp/src/pagesets/authorize.ts KNOWN_KEYS（对齐锚：一字不差）
 PAAS_KNOWN_KEYS = ["supply-chain.ue", "supply-chain.se",
-                   "supply-chain.sp", "supply-chain.cp"]
+                   "supply-chain.sp", "supply-chain.cp",
+                   "restaurant.ops", "agriculture.entry"]
 
 # paas/miniapp/src/pagesets/registry.ts 四页面集 requiredGrants 的并集
 # （对齐锚：SE/SP/CP 面后端化后仍须逐字相等 —— 不等须同步 paas 侧）
@@ -27,6 +28,9 @@ PAAS_REQUIRED_GRANTS_UNION = {
     # CP
     "waybill.read", "waybill.accept", "dock.reserve",
     "pickup.checkin", "pod.report", "freight.statement.read",
+    # restaurant.ops / agriculture.entry
+    "restaurant.read", "restaurant.write",
+    "agri.read", "agri.write",
 }
 
 

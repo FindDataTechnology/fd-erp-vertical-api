@@ -22,7 +22,7 @@ def client(tmp_path):
                         database_url="postgresql://127.0.0.1:1/none",
                         base_currency="CNY", data_dir=str(tmp_path / "data"),
                         pageset_auth_json=json.dumps(
-                            {"restaurant.admin": ["restaurant.read",
+                            {"restaurant.ops": ["restaurant.read",
                                                   "restaurant.write"]}))
     app = create_app(settings, InProcessKernelClient(settings),
                      pageset_auth=load_pageset_auth(
@@ -127,7 +127,7 @@ def test_domain_switch_disables_routes(monkeypatch, tmp_path):
                         database_url="postgresql://127.0.0.1:1/none",
                         base_currency="CNY", data_dir=str(tmp_path / "data2"),
                         pageset_auth_json=json.dumps(
-                            {"restaurant.admin": ["restaurant.read",
+                            {"restaurant.ops": ["restaurant.read",
                                                   "restaurant.write"]}))
     app = create_app(settings, InProcessKernelClient(settings),
                      pageset_auth=load_pageset_auth(
