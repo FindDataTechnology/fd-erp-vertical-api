@@ -296,6 +296,7 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             "description_html": render_rich(payload.get("description") or ""),
             "specs": payload.get("specs") or {},
             "variants": variants,
+            "components": payload.get("components") or [],
             # 库存信号（change merchant-managed-stock）：商家跟踪则给真实可售数，否则 null。
             "stock": stock.get(code),
             "rating": reviews.summary(code),
@@ -482,6 +483,15 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             if n > 0:
                 reserve_lines.append({"product_code": code, "qty": n,
                                       **({"variant_id": variant} if variant else {})})
+                snap = d.master.find_by_code("product", code)
+                for c in ((snap or {}).get("payload") or {}).get("components") or []:
+                    try:
+                        cq = int(c.get("qty") or 0)
+                    except (TypeError, ValueError):
+                        cq = 0
+                    if c.get("product_code") and cq > 0:
+                        reserve_lines.append({"product_code": c["product_code"],
+                                              "qty": n * cq})
         try:
             reservation = stock.reserve(reserve_lines)
         except TemplateError as exc:

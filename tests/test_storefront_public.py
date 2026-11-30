@@ -1663,3 +1663,38 @@ def test_daily_digest_summary():
     ]
     msg = summarize("acme", orders, [{"code": "A"}], [{"product": "A", "qty": 2}], "2026-12-01")
     assert "订单 2 笔" in msg and "150" in msg and "低库存 1" in msg and "今日无订单" not in msg
+
+
+# ==== storefront-bundles ====
+
+
+def test_bundle_reserves_components(shop):
+    client, master, pricing, _s = shop
+    pricing.confirm_rule(pricing.add_rule(_retail_rule(product="SKU-002"))["request_id"])
+    snap = master.find_by_code("product", "SKU-001")
+    master.confirm_request(master.update_entity(
+        snap["entity_id"],
+        {"components": [{"product_code": "SKU-002", "qty": 2}]})["request_id"])
+    _set_stock(client, [{"code": "SKU-002", "qty": 5}])
+    d = _order(client).json()["data"]
+    assert d["lines"][0].get("components") == [{"product_code": "SKU-002", "qty": 2}]
+    assert client.get(f"/shop/{TENANT}/products/SKU-002").json()["data"]["stock"] == 3
+    # 组成不足：要 2×3=6 > 3
+    body = {"lines": [{"productId": "SKU-001", "qty": 3}],
+            "shipTo": {"name": "买家", "phone": "1", "address": "x"}}
+    assert client.post(f"/shop/{TENANT}/orders", json=body).status_code >= 400
+    # 取消回补组件
+    client.post(f"/shop/{TENANT}/orders/{d['order_ref']}/cancel")
+    assert client.get(f"/shop/{TENANT}/products/SKU-002").json()["data"]["stock"] == 5
+
+
+def test_content_accepts_components(shop):
+    client, *_ = shop
+    r = client.post(f"/shop/{TENANT}/merchant/changes", headers=MERCHANT_H, json={
+        "kind": "content", "items": [{"product_code": "SKU-001",
+                                      "components": [{"product_code": "SKU-002", "qty": 2}]}]})
+    assert r.status_code == 201, r.text
+    cid = r.json()["data"]["id"]
+    client.post(f"/shop/{TENANT}/merchant/changes/{cid}/apply", headers=MERCHANT_H)
+    card = client.get(f"/shop/{TENANT}/products/SKU-001").json()["data"]
+    assert card["components"] == [{"product_code": "SKU-002", "qty": 2}]
