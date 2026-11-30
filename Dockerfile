@@ -63,6 +63,7 @@ COPY fd-erp-vertical-api/scripts/seed_storefront.py /app/scripts/seed_storefront
 COPY fd-erp-vertical-api/scripts/seed_demo.py /app/scripts/seed_demo.py
 COPY fd-erp-vertical-api/scripts/retail_loop_probe.py /app/scripts/retail_loop_probe.py
 COPY fd-erp-vertical-api/scripts/close_stale_unpaid.py /app/scripts/close_stale_unpaid.py
+COPY fd-erp-vertical-api/scripts/storefront_low_stock_alert.py /app/scripts/storefront_low_stock_alert.py
 
 # 3b) 店目录（change establish-ai-native-trade-discovery 1.x）：与 ERP API 同镜像、
 #     不同入口（`fd-shop-directory serve`）。为什么不单独出片：目录只依赖 fastapi/uvicorn，

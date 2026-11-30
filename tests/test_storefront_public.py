@@ -1562,3 +1562,14 @@ def test_shop_policy_too_long(tmp_path):
         assert False, "should reject"
     except Exception as exc:
         assert "2000" in str(exc)
+
+
+# ==== storefront-stock-alert ====
+
+
+def test_low_stock_message_format():
+    import sys
+    sys.path.insert(0, "scripts")
+    from storefront_low_stock_alert import format_message
+    msg = format_message("acme", [{"code": "SKU-1", "qty": 2}], 5)
+    assert "acme" in msg and "SKU-1(2)" in msg
