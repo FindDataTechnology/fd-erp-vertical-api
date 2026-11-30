@@ -1342,3 +1342,59 @@ def test_orders_csv_export(shop):
     r = client.get(f"/shop/{TENANT}/merchant/orders.csv", headers=MERCHANT_H)
     assert r.status_code == 200 and "text/csv" in r.headers["content-type"]
     assert ref in r.text and r.text.splitlines()[0].startswith("order_ref,")
+
+
+# ==== storefront-buyer-completion ====
+
+
+def _shipped_order(client):
+    d = _order(client).json()["data"]
+    ref = d["order_ref"]
+    client.post(f"/shop/{TENANT}/merchant/orders/{ref}/payment", headers=MERCHANT_H,
+                json={"amount": d["amount_total"], "proofRef": "P"})
+    client.post(f"/shop/{TENANT}/merchant/orders/{ref}/confirm", headers=MERCHANT_H)
+    client.post(f"/shop/{TENANT}/merchant/orders/{ref}/shipment", headers=MERCHANT_H,
+                json={"carrier": "顺丰", "trackingNo": "SF-R"})
+    return ref
+
+
+def test_receipt_requires_shipped_then_idempotent(shop):
+    client, *_ = shop
+    ref = _order(client).json()["data"]["order_ref"]
+    assert client.post(f"/shop/{TENANT}/orders/{ref}/receipt").status_code >= 400
+    ref2 = _shipped_order(client)
+    r = client.post(f"/shop/{TENANT}/orders/{ref2}/receipt")
+    assert r.json()["data"]["received"] is True, r.text
+    r2 = client.post(f"/shop/{TENANT}/orders/{ref2}/receipt")
+    assert r2.json()["data"]["duplicate"] is True
+    got = client.get(f"/shop/{TENANT}/orders/{ref2}").json()["data"]
+    assert got["fulfillment_state"] == "received"
+
+
+def test_return_request(shop):
+    client, *_ = shop
+    d = _order(client).json()["data"]
+    ref = d["order_ref"]
+    # 未付款拒绝
+    assert client.post(f"/shop/{TENANT}/orders/{ref}/return",
+                       json={"reason": "x"}).status_code >= 400
+    client.post(f"/shop/{TENANT}/merchant/orders/{ref}/payment", headers=MERCHANT_H,
+                json={"amount": d["amount_total"], "proofRef": "P"})
+    r = client.post(f"/shop/{TENANT}/orders/{ref}/return", json={"reason": "不合适"})
+    assert r.json()["data"]["requested"] is True, r.text
+    r2 = client.post(f"/shop/{TENANT}/orders/{ref}/return", json={"reason": "again"})
+    assert r2.json()["data"]["duplicate"] is True
+    got = client.get(f"/shop/{TENANT}/orders/{ref}").json()["data"]
+    assert got["return_state"] == "requested" and got["return_reason"] == "不合适"
+
+
+def test_sort_rating(shop):
+    client, *_ = shop
+    import fd_erp_vertical_api.storefront as _sf
+    _sf._RATE_BUCKETS.clear()
+    # SKU-001 一条 5 星（需批准），SKU-002 无评价
+    rv = client.post(f"/shop/{TENANT}/products/SKU-001/reviews", json={"rating": 5}).json()["data"]
+    client.post(f"/shop/{TENANT}/merchant/reviews/{rv['id']}/approve", headers=MERCHANT_H)
+    ids = [p["productId"] for p in
+           client.get(f"/shop/{TENANT}/products?sort=rating").json()["data"]]
+    assert ids and ids[0] == "SKU-001", ids

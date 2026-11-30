@@ -331,6 +331,11 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             cards.sort(key=lambda c: float(c["unit_price"]), reverse=True)
         elif sort == "title":
             cards.sort(key=lambda c: str(c["title"] or ""))
+        elif sort == "rating":
+            def _rat(c):
+                r = reviews.summary(c["productId"])
+                return (r.get("avg") is not None, r.get("avg") or 0)
+            cards.sort(key=_rat, reverse=True)
         elif sort == "sales":
             smap = _sales_by_product(d)
             cards.sort(key=lambda c: smap.get(c["productId"], {}).get("qty", 0),
@@ -559,6 +564,13 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                      and e.get("order_ref") == order_ref
                      and e.get("status") == "shipped"]
         ship = shipments[-1] if shipments else None
+        receipts = [e for e in d.orders._events()
+                    if e.get("record") == "receipt" and e.get("order_ref") == order_ref
+                    and e.get("status") == "received"]
+        returns = [e for e in d.orders._events()
+                   if e.get("record") == "return_requested"
+                   and e.get("order_ref") == order_ref
+                   and e.get("status") == "pending"]
         return ok_shell({
             "order_ref": order_ref,
             "status": ev.get("status"),
@@ -578,7 +590,12 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                           "tracking_no": ship.get("tracking_no"),
                           "shipped_at": ship.get("shipped_at")}
                          if ship else None),
-            "fulfillment_state": "shipped" if ship else "pending",
+            "fulfillment_state": ("received" if receipts else
+                                  ("shipped" if ship else "pending")),
+            "receipt_state": "received" if receipts else ("shipped" if ship else "pending"),
+            "return_state": "requested" if returns else "none",
+            **({"return_reason": (returns[-1].get("payload") or {}).get("reason")}
+               if returns else {}),
         })
 
     @app.post("/shop/{tenant}/orders/{order_ref}/payment")
@@ -801,6 +818,30 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             raise adapt_exception(exc) from exc
         if out.get("status") == "cancelled" and not out.get("duplicate"):
             _release_order_stock(d, order_ref)
+        return ok_shell(out)
+
+    @app.post("/shop/{tenant}/orders/{order_ref}/receipt")
+    async def shop_buyer_receipt(tenant: str, order_ref: str, request: Request):
+        """买家确认收货（已发货才可；幂等）。"""
+        _rate_check(request.client.host if request.client else "unknown")
+        d = shop_context(tenant)
+        try:
+            out = d.orders.record_receipt(order_ref, recorded_by="buyer")
+        except TemplateError as exc:
+            raise adapt_exception(exc) from exc
+        return ok_shell(out)
+
+    @app.post("/shop/{tenant}/orders/{order_ref}/return")
+    async def shop_buyer_return(tenant: str, order_ref: str, request: Request,
+                                body: dict[str, Any] | None = None):
+        """买家退货申请（已到账才可；幂等）。"""
+        _rate_check(request.client.host if request.client else "unknown")
+        d = shop_context(tenant)
+        try:
+            out = d.orders.request_return(
+                order_ref, str((body or {}).get("reason") or ""), requested_by="buyer")
+        except TemplateError as exc:
+            raise adapt_exception(exc) from exc
         return ok_shell(out)
 
     # ---- 库存（change merchant-managed-stock）----

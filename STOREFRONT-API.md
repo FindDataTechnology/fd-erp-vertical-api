@@ -53,6 +53,8 @@
   `{id,label,price,sellable}`；`sellable` = 有变体价或基础零售价可售。
 - `stock`：能取到可用量给数值，取不到给 `null`（**不装 0**）；缺 `stock` 不影响可售。
 - `description_html`：服务端安全渲染的富文本（前端直接替换，不在 JS 重建 Markdown）。
+- 买家完成（change `storefront-buyer-completion`）：已发货可确认收货、已到账可申请退货；
+  `/products?sort=rating` 按均分降序（无评价在后）。
 - 评价审核（change `storefront-order-ops`）：新评价待审，公开只计已通过；商家批准/驳回/删除。
   订单导出 `GET /merchant/orders.csv?start&end&status`（text/csv）。
 - 报表（change `storefront-insights-and-favorites`）：`/merchant/reports` 返回近 30 天热销与低库存；
@@ -89,6 +91,8 @@
 | POST | `/shop/{tenant}/products/{product_id}/reviews` | 无（匿名提交，待审，限流） | 匿名 |
 | GET | `/shop/{tenant}/orders/{order_ref}` | 无（凭不透明单号） | 匿名 |
 | POST | `/shop/{tenant}/orders/{order_ref}/cancel` | 无（凭不透明单号，仅未付款，幂等） | 匿名 |
+| POST | `/shop/{tenant}/orders/{order_ref}/receipt` | 无（已发货才可，幂等） | 匿名 |
+| POST | `/shop/{tenant}/orders/{order_ref}/return` | 无（已到账才可，幂等，需原因） | 匿名 |
 | POST | `/shop/{tenant}/orders/{order_ref}/payment` | 无 grant（商家侧动作） | 商家 |
 | POST | `/shop/{tenant}/orders/{order_ref}/payment/paypal` | 无（凭不透明单号发起在线收款） | 匿名 |
 | POST | `/shop/{tenant}/orders/{order_ref}/payment/paypal/capture` | 无（凭不透明单号 + PayPal 批准回执） | 匿名 |
