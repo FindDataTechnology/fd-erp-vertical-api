@@ -411,7 +411,8 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             ev = conversion.record(str(body.get("kind") or ""),
                                    session=str(body.get("session") or ""),
                                    product_code=body.get("productId"),
-                                   order_ref=body.get("orderRef"))
+                                   order_ref=body.get("orderRef"),
+                                   src=body.get("src"))
         except TemplateError as exc:
             raise adapt_exception(exc) from exc
         return ok_shell({"recorded": True, "kind": ev["kind"]})
@@ -1111,7 +1112,8 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         sales = _sales_by_product(d)
         top = sorted(sales.values(), key=lambda x: x["qty"], reverse=True)[:10]
         low = [{"code": k, "qty": v} for k, v in stock.all().items() if v <= 5]
-        return ok_shell({"days": 30, "top_products": top, "low_stock": low})
+        return ok_shell({"days": 30, "top_products": top, "low_stock": low,
+                         "sources": conversion.sources(30)})
 
     # ---- 订单找回与店铺评分（change storefront-recovery-and-rating）----
     @app.post("/shop/{tenant}/orders/lookup")

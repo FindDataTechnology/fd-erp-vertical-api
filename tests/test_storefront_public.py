@@ -1698,3 +1698,20 @@ def test_content_accepts_components(shop):
     client.post(f"/shop/{TENANT}/merchant/changes/{cid}/apply", headers=MERCHANT_H)
     card = client.get(f"/shop/{TENANT}/products/SKU-001").json()["data"]
     assert card["components"] == [{"product_code": "SKU-002", "qty": 2}]
+
+
+# ==== storefront-traffic-attribution ====
+
+
+def test_event_source_and_report(shop):
+    client, *_ = shop
+    import fd_erp_vertical_api.storefront as _sf
+    _sf._RATE_BUCKETS.clear()
+    client.post(f"/shop/{TENANT}/events",
+                json={"kind": "page_view", "session": "s1", "src": "www.example.com"})
+    client.post(f"/shop/{TENANT}/events",
+                json={"kind": "page_view", "session": "s2"})
+    rep = client.get(f"/shop/{TENANT}/merchant/reports", headers=MERCHANT_H).json()["data"]
+    srcs = {x["src"]: x["views"] for x in rep["sources"]}
+    assert srcs.get("example.com") == 1
+    assert srcs.get("direct") == 1

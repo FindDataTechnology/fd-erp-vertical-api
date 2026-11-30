@@ -55,6 +55,8 @@
   `{id,label,price,sellable}`；`sellable` = 有变体价或基础零售价可售。
 - `stock`：能取到可用量给数值，取不到给 `null`（**不装 0**）；缺 `stock` 不影响可售。
 - `description_html`：服务端安全渲染的富文本（前端直接替换，不在 JS 重建 Markdown）。
+- 来源归因（change `storefront-traffic-attribution`）：`/events` 可带 `src`（仅 host，空=direct）；
+  `/merchant/reports` 增 `sources`（30 天浏览来源 Top）。
 - 商品套装（change `storefront-bundles`）：商品内容可带 `components:[{product_code,qty}]`；
   下单按套装价计价并同时预占组成件库存，订单行带 `components`，取消一并回补。
 - 退款状态（change `storefront-refund-closure`）：订单读面给 `refund_state`（none/refunded_partial/refunded）。
