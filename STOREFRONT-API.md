@@ -29,6 +29,7 @@
 | GET | `/shop/{tenant}/payment-instructions` | 无（公开读面：买家付款前要读） | 匿名 |
 | GET | `/shop/{tenant}/storefront-profile` | 无（公开读面：店面装修的唯一来源） | 匿名 |
 | GET | `/shop/{tenant}/assets/{name}` | 无（商品图片，路径段内文件名） | 匿名 |
+| GET | `/shop/{tenant}/media/{name}` | 无（上传图片代理读取，不暴露 RustFS） | 匿名 |
 | POST | `/shop/{tenant}/events` | 无（转化事件：短期会话号，无 cookie） | 匿名 |
 | GET | `/.well-known/acp.json` | 无（ACP 发现文档，域级） | 匿名 |
 
@@ -52,7 +53,15 @@
 - 下单行可带 `variantId`：变体价覆盖零售层（缺价回落基础价）；订单回执与查单含
   `stock_status=verified|unverified`（默认 `unverified`，零售单无仓库映射不硬拦）。
 
-### 1.2 优惠券（change `storefront-coupons`）
+### 1.2 图片与富文本（change `storefront-media-rich-content`）
+
+- 商家 `POST /merchant/media`（base64）上传栅格图（png/jpg/jpeg/webp/gif，≤2MiB，魔数校验），
+  落 RustFS 桶 `fd-file` 前缀 `shop/<tenant>/`，回站内 URL `/shop-api/shop/{t}/media/<name>`。
+  买家经 `GET /shop/{t}/media/{name}` 代理读取（nosniff + 缓存），**不暴露 RustFS**。
+- 商品详情按安全 Markdown 子集渲染（粗体/斜体/行内码/链接/列表），先转义再白名单；
+  内容变更经自动策略（长度/数量上限、拒脚本字样）与人工应用/驳回（带理由）。
+
+### 1.2b 优惠券（change `storefront-coupons`）
 
 - 下单可带 `couponCode`（一张券）：服务端校验存在/启用/期内/未超次数，并按小计校验
   `min_total`、计算折扣；`amount_total = subtotal − discount`。非法/过期/未达门槛/未知码 →
@@ -76,6 +85,7 @@
 | GET | `/shop/{tenant}/merchant/coupons` | 商家令牌 | 商家 |
 | POST | `/shop/{tenant}/merchant/coupons` | 商家令牌 | 商家 |
 | POST | `/shop/{tenant}/merchant/coupons/{code}/active` | 商家令牌 | 商家 |
+| POST | `/shop/{tenant}/merchant/media` | 商家令牌 | 商家 |
 | GET | `/shop/{tenant}/merchant/theme` | 商家令牌 | 商家 |
 | PUT | `/shop/{tenant}/merchant/theme` | 商家令牌 | 商家 |
 | DELETE | `/shop/{tenant}/merchant/theme` | 商家令牌 | 商家 |

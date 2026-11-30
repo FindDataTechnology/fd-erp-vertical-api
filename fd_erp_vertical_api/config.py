@@ -79,6 +79,13 @@ class Settings:
     #: 不在本进程（需商户号签约），这里只声明与呈现，不伪造在线支付。
     storefront_payment: str | None = None
     storefront_payment_qr: str | None = None
+    #: 商品图片对象存储（change storefront-media-rich-content）：RustFS（S3 兼容，内网）。
+    #: 未配置 ⇒ 上传 NOT_WIRED、代理读 404；凭据 repr=False。
+    rustfs_endpoint: str | None = None
+    rustfs_bucket: str = "fd-file"
+    rustfs_region: str = "us-east-1"
+    rustfs_ak: str | None = field(default=None, repr=False)
+    rustfs_sk: str | None = field(default=None, repr=False)
     #: 店面装修声明（JSON 字符串，change merchant-storefront-theming）。解析在 API：
     #: 预设默认 ⊕ 校验后的令牌，坏值回落到默认并记 rejected——店面不因配置手抖崩。
     storefront_theme: str | None = field(default=None, repr=False)
@@ -117,6 +124,11 @@ class Settings:
             storefront_payee=_env("ERP_STOREFRONT_PAYEE"),
             storefront_payment=_env("ERP_STOREFRONT_PAYMENT"),
             storefront_payment_qr=_env("ERP_STOREFRONT_PAYMENT_QR"),
+            rustfs_endpoint=_env("RUSTFS_ENDPOINT"),
+            rustfs_bucket=_env("RUSTFS_BUCKET", "fd-file") or "fd-file",
+            rustfs_region=_env("RUSTFS_REGION", "us-east-1") or "us-east-1",
+            rustfs_ak=_env("RUSTFS_AK"),
+            rustfs_sk=_env("RUSTFS_SK"),
             storefront_theme=_env("ERP_STOREFRONT_THEME"),
             storefront_title=_env("ERP_STOREFRONT_TITLE"),
             public_base_url=(_env("ERP_PUBLIC_BASE_URL", "https://erp.finddatatech.cloud")

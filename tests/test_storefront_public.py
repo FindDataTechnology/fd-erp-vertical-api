@@ -1073,3 +1073,48 @@ def test_content_change_rejects_bad_image(shop):
         "kind": "content", "items": [{"product_code": "SKU-001",
                                       "images": ["javascript:alert(1)"]}]})
     assert r.status_code >= 400, r.text
+
+
+# ==== storefront-media-rich-content ====
+
+
+def test_richtext_safe_render():
+    from fd_erp_vertical_templates.richtext import render
+    h = render("**加厚** 见[说明](https://x.example/a)")
+    assert "<strong>加厚</strong>" in h and 'href="https://x.example/a"' in h
+    assert "&lt;script&gt;" in render("<script>alert(1)</script>")   # 转义，不执行
+    assert "javascript:" not in render("[x](javascript:alert(1))").split("href=")[-1][:16]
+
+
+def test_media_upload_not_wired(shop):
+    client, *_ = shop
+    r = client.post(f"/shop/{TENANT}/merchant/media", headers=MERCHANT_H,
+                    json={"filename": "a.png", "dataBase64": "AAAA"})
+    assert r.status_code in (400, 501, 503), r.text
+
+
+def test_media_rejects_svg(shop):
+    client, *_ = shop
+    r = client.post(f"/shop/{TENANT}/merchant/media", headers=MERCHANT_H,
+                    json={"filename": "a.svg", "dataBase64": "AAAA"})
+    assert r.status_code >= 400
+
+
+def test_content_moderation_and_reject_reason(shop):
+    client, *_ = shop
+    # 超长详情
+    r = client.post(f"/shop/{TENANT}/merchant/changes", headers=MERCHANT_H, json={
+        "kind": "content", "items": [{"product_code": "SKU-001", "description": "x" * 6000}]})
+    assert r.status_code >= 400
+    # 脚本字样
+    r2 = client.post(f"/shop/{TENANT}/merchant/changes", headers=MERCHANT_H, json={
+        "kind": "content", "items": [{"product_code": "SKU-001", "description": "<script>x</script>"}]})
+    assert r2.status_code >= 400
+    # 驳回带理由
+    r3 = client.post(f"/shop/{TENANT}/merchant/changes", headers=MERCHANT_H, json={
+        "kind": "content", "items": [{"product_code": "SKU-001", "name": "待审标题"}]})
+    cid = r3.json()["data"]["id"]
+    d = client.post(f"/shop/{TENANT}/merchant/changes/{cid}/discard", headers=MERCHANT_H,
+                    json={"decidedBy": "reviewer", "reason": "标题不合规"})
+    assert d.json()["data"]["status"] == "discarded"
+    assert d.json()["data"]["reason"] == "标题不合规"

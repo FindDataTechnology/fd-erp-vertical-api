@@ -15,6 +15,7 @@ dependencies = [
     "uvicorn>=0.29",
     "openpyxl>=3.1",
     "segno>=1.6",
+    "boto3>=1.34",
     "fd-erp-vertical-templates",
 ]
 

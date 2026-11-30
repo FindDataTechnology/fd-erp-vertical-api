@@ -16,6 +16,7 @@
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
@@ -42,6 +43,7 @@ from .config import Settings
 from .drivers import Drivers
 from .envelope import list_shell, ok_shell, parse_page_params
 from .errors import ApiError, adapt_exception
+from .media import TYPE_BY_EXT, MediaStore, _sniff
 
 #: 下单幂等：进程内表（单副本）。存整份成功响应，同键重放直接回放——真实去重
 #: 在编排层用订单号，这里只挡「客户端超时重试」这一类重复提交。
@@ -113,6 +115,8 @@ def register_storefront_face(app: FastAPI, settings: Settings,
     conversion = ConversionLog(settings.tenant_id, settings.data_dir)
     #: 匿名优惠券库（change storefront-coupons）。
     coupons = CouponBook(settings.tenant_id, settings.data_dir)
+    #: 商品图片对象存储（change storefront-media-rich-content）。
+    media = MediaStore(settings)
 
     def shop_context(tenant: str) -> Drivers:
         """公开面的「租户闸」：路径里的租户必须等于本进程绑定租户。
@@ -619,6 +623,56 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             raise adapt_exception(exc) from exc
         return ok_shell(rec)
 
+    # ---- 商品图片（change storefront-media-rich-content）----
+    @app.post("/shop/{tenant}/merchant/media", status_code=201)
+    async def shop_merchant_media_upload(tenant: str, body: dict[str, Any],
+                                         request: Request):
+        """上传图片（base64）：仅栅格图，≤2MiB，魔数校验；返回站内 URL。"""
+        _require_merchant(request)
+        shop_context(tenant)
+        if not media.configured():
+            raise ApiError("NOT_WIRED", "未配置对象存储，图片上传不可用")
+        if not isinstance(body, dict):
+            raise ApiError("INVALID_ARGUMENT", "须为 JSON 对象")
+        filename = str(body.get("filename") or "").strip()
+        ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+        if ext not in TYPE_BY_EXT:
+            raise ApiError("INVALID_ARGUMENT", "只接受栅格图 png/jpg/jpeg/webp/gif")
+        raw = str(body.get("dataBase64") or body.get("data_base64") or "").strip()
+        if not raw:
+            raise ApiError("INVALID_ARGUMENT", "缺 dataBase64", detail={"missing": "dataBase64"})
+        try:
+            data = base64.b64decode(raw, validate=True)
+        except Exception as exc:  # noqa: BLE001
+            raise ApiError("INVALID_ARGUMENT", "dataBase64 不是合法 base64") from exc
+        if len(data) > 2 * 1024 * 1024:
+            raise ApiError("INVALID_ARGUMENT", "图片超过 2MiB")
+        sniffed = _sniff(data)
+        if sniffed is None:
+            raise ApiError("INVALID_ARGUMENT", "图片内容不是可识别的栅格图")
+        try:
+            name = media.put(tenant, data, sniffed)
+        except TemplateError as exc:
+            raise adapt_exception(exc) from exc
+        return ok_shell({"name": name, "contentType": TYPE_BY_EXT[sniffed],
+                         "url": f"/shop-api/shop/{tenant}/media/{name}"})
+
+    @app.get("/shop/{tenant}/media/{name}")
+    async def shop_media(tenant: str, name: str, request: Request):
+        """站内代理读取图片（不暴露 RustFS）；带 nosniff 与缓存。"""
+        _rate_check(request.client.host if request.client else "unknown")
+        shop_context(tenant)
+        safe = Path(name).name
+        if safe != name or safe in ("", ".", ".."):
+            raise ApiError("NOT_FOUND", "图片不存在", detail={})
+        try:
+            data, ctype = media.get(tenant, safe)
+        except TemplateError as exc:
+            raise ApiError("NOT_FOUND", "图片不存在") from exc
+        return Response(content=data, media_type=ctype,
+                        headers={"X-Content-Type-Options": "nosniff",
+                                 "Cache-Control": "public, max-age=86400"})
+
     # ---- 付款指引（change: close-the-storefront-loop D4）----
     # 投影租户清单的 `settlement`/`payee` 面向买家：收款去向本就该给买家看。
     # 未声明 ⇒ 如实 NOT_WIRED（不造默认收款账户，也不假装可在线支付）。
@@ -770,7 +824,8 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         d = shop_context(tenant)
         try:
             out = d.merchant_changes.discard(
-                change_id, decided_by=str((body or {}).get("decidedBy") or "merchant"))
+                change_id, decided_by=str((body or {}).get("decidedBy") or "merchant"),
+                reason=(body or {}).get("reason"))
         except TemplateError as exc:
             raise adapt_exception(exc) from exc
         return ok_shell(out)
