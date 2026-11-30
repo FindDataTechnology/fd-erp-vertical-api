@@ -1451,3 +1451,34 @@ def test_review_image_validation(shop):
     bad = client.post(f"/shop/{TENANT}/products/SKU-001/reviews",
                       json={"rating": 5, "image": "javascript:alert(1)"})
     assert bad.status_code >= 400
+
+
+# ==== storefront-ops-hygiene ====
+
+
+def test_merchant_reply_review(shop):
+    client, *_ = shop
+    rid = client.post(f"/shop/{TENANT}/products/SKU-001/reviews",
+                      json={"rating": 4}).json()["data"]["id"]
+    client.post(f"/shop/{TENANT}/merchant/reviews/{rid}/approve", headers=MERCHANT_H)
+    r = client.post(f"/shop/{TENANT}/merchant/reviews/{rid}/reply", headers=MERCHANT_H,
+                    json={"text": "谢谢反馈"})
+    assert r.json()["ok"] is True
+    items = client.get(f"/shop/{TENANT}/products/SKU-001/reviews").json()["data"]["items"]
+    assert any(it.get("merchant_reply") == "谢谢反馈" for it in items)
+
+
+def test_select_stale_unpaid():
+    import sys
+    sys.path.insert(0, "scripts")
+    from close_stale_unpaid import select_stale
+    from datetime import datetime, timedelta, timezone
+    now = datetime(2026, 12, 1, 12, tzinfo=timezone.utc)
+    old = (now - timedelta(hours=30)).isoformat()
+    young = (now - timedelta(hours=2)).isoformat()
+    orders = [
+        {"order_ref": "SO-OLD", "status": "pending", "payment_state": "awaiting_payment", "ordered_at": old},
+        {"order_ref": "SO-YOUNG", "status": "pending", "payment_state": "awaiting_payment", "ordered_at": young},
+        {"order_ref": "SO-PAID", "status": "confirmed", "payment_state": "received", "ordered_at": old},
+    ]
+    assert select_stale(orders, 24, now) == ["SO-OLD"]

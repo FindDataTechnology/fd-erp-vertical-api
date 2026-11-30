@@ -120,6 +120,7 @@
 | DELETE | `/shop/{tenant}/merchant/reviews/{review_id}` | 商家令牌 | 商家 |
 | POST | `/shop/{tenant}/merchant/reviews/{review_id}/approve` | 商家令牌 | 商家 |
 | POST | `/shop/{tenant}/merchant/reviews/{review_id}/reject` | 商家令牌 | 商家 |
+| POST | `/shop/{tenant}/merchant/reviews/{review_id}/reply` | 商家令牌 | 商家 |
 | POST | `/shop/{tenant}/merchant/orders/{order_ref}/return/decide` | 商家令牌 | 商家 |
 | GET | `/shop/{tenant}/merchant/orders.csv` | 商家令牌 | 商家 |
 | PUT | `/shop/{tenant}/merchant/stock` | 商家令牌 | 商家 |

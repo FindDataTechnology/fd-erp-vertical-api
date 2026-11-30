@@ -86,6 +86,7 @@ SHOP_PATHS: dict[str, str] = {
     "/shop/{tenant}/merchant/reviews/{review_id}": "商家删除评价（要商家身份）",
     "/shop/{tenant}/merchant/reviews/{review_id}/approve": "商家批准评价（要商家身份）",
     "/shop/{tenant}/merchant/reviews/{review_id}/reject": "商家驳回评价（要商家身份）",
+    "/shop/{tenant}/merchant/reviews/{review_id}/reply": "商家回复评价（要商家身份）",
     "/shop/{tenant}/merchant/orders.csv": "商家导出订单 CSV（要商家身份；可按日期/状态筛选）",
     "/shop/{tenant}/merchant/orders/{order_ref}/return/decide": "商家处理退货（批准/驳回，要商家身份）",
     "/shop/{tenant}/merchant/orders/{order_ref}/shipment": "商家登记发货（要商家身份；只记承运商+运单号）",

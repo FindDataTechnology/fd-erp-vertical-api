@@ -981,6 +981,16 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         except TemplateError as exc:
             raise adapt_exception(exc) from exc
 
+    @app.post("/shop/{tenant}/merchant/reviews/{review_id}/reply")
+    async def shop_merchant_review_reply(tenant: str, review_id: str,
+                                         body: dict[str, Any], request: Request):
+        _require_merchant(request)
+        shop_context(tenant)
+        try:
+            return ok_shell(reviews.reply(review_id, str((body or {}).get("text") or "")))
+        except TemplateError as exc:
+            raise adapt_exception(exc) from exc
+
     @app.get("/shop/{tenant}/merchant/orders.csv")
     async def shop_merchant_orders_csv(tenant: str, request: Request,
                                        start: str | None = None, end: str | None = None,
