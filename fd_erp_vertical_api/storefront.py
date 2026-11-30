@@ -654,17 +654,22 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                 latest[ev["ref"]] = ev   # 后写覆盖：确认事件代替提案事件
         handoffs = {(e.get("payload") or {}).get("order_ref")
                     for e in events if e.get("record") == "fulfillment_handoff"}
+        full: dict[str, dict[str, Any]] = {}
+        for e in events:
+            p2 = e.get("payload") or {}
+            if e.get("record") == "order" and "amount_total" in p2:
+                full[e.get("ref")] = p2
         rows = [{
             "order_ref": ref,
             "status": ev.get("status"),
-            "ordered_at": (ev.get("payload") or {}).get("day"),
-            "amount_total": (ev.get("payload") or {}).get("amount_total"),
-            "currency": (ev.get("payload") or {}).get("currency"),
+            "ordered_at": (full.get(ref) or ev.get("payload") or {}).get("day"),
+            "amount_total": (full.get(ref) or ev.get("payload") or {}).get("amount_total"),
+            "currency": (full.get(ref) or ev.get("payload") or {}).get("currency"),
             "payment_state": "received" if ref in paid else "awaiting_payment",
             "fulfillment_state": "handed_off" if ref in handoffs else "unfulfilled",
             "refunded_total": _refunded_total(events, ref),
-            "buyer": ((ev.get("payload") or {}).get("ship_to") or {}).get("name") or "",
-            "phone": ((ev.get("payload") or {}).get("ship_to") or {}).get("phone") or "",
+            "buyer": ((full.get(ref) or ev.get("payload") or {}).get("ship_to") or {}).get("name") or "",
+            "phone": ((full.get(ref) or ev.get("payload") or {}).get("ship_to") or {}).get("phone") or "",
         } for ref, ev in latest.items()]
         needle = str(q or "").strip().lower()
         if needle:
