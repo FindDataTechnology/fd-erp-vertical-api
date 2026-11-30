@@ -1151,3 +1151,51 @@ def test_buyer_cancel_paid_rejected(shop):
                 json={"amount": d["amount_total"], "proofRef": "P1"})
     r = client.post(f"/shop/{TENANT}/orders/{ref}/cancel")
     assert r.status_code >= 400, r.text
+
+
+# ==== merchant-managed-stock ====
+
+
+def _set_stock(client, items):
+    return client.put(f"/shop/{TENANT}/merchant/stock", headers=MERCHANT_H,
+                      json={"items": items})
+
+
+def test_stock_track_and_decrement(shop):
+    client, *_ = shop
+    assert _set_stock(client, [{"code": "SKU-001", "qty": 5}]).status_code == 200
+    card = client.get(f"/shop/{TENANT}/products/SKU-001").json()["data"]
+    assert card["stock"] == 5
+    d = _order(client, None)
+    assert d.status_code == 200, d.text
+    assert d.json()["data"]["stock_status"] == "verified"
+    assert client.get(f"/shop/{TENANT}/products/SKU-001").json()["data"]["stock"] == 4
+
+
+def test_stock_insufficient_rejected(shop):
+    client, *_ = shop
+    _set_stock(client, [{"code": "SKU-001", "qty": 1}])
+    body = {"lines": [{"productId": "SKU-001", "qty": 3}],
+            "shipTo": {"name": "买家", "phone": "13800000000", "address": "x"}}
+    r = client.post(f"/shop/{TENANT}/orders", json=body)
+    assert r.status_code >= 400, r.text
+    # 未成交不扣库存
+    assert client.get(f"/shop/{TENANT}/products/SKU-001").json()["data"]["stock"] == 1
+
+
+def test_stock_release_on_cancel(shop):
+    client, *_ = shop
+    _set_stock(client, [{"code": "SKU-001", "qty": 5}])
+    body = {"lines": [{"productId": "SKU-001", "qty": 2}],
+            "shipTo": {"name": "买家", "phone": "13800000000", "address": "x"}}
+    ref = client.post(f"/shop/{TENANT}/orders", json=body).json()["data"]["order_ref"]
+    assert client.get(f"/shop/{TENANT}/products/SKU-001").json()["data"]["stock"] == 3
+    client.post(f"/shop/{TENANT}/orders/{ref}/cancel")
+    assert client.get(f"/shop/{TENANT}/products/SKU-001").json()["data"]["stock"] == 5
+
+
+def test_stock_untracked_unverified(shop):
+    client, *_ = shop
+    d = _order(client, None).json()["data"]
+    assert d["stock_status"] == "unverified"
+    assert client.get(f"/shop/{TENANT}/products/SKU-001").json()["data"]["stock"] is None

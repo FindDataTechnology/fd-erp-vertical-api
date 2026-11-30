@@ -33,6 +33,7 @@ from fd_erp_vertical_templates.conversion_events import ConversionLog, ORDER_KIN
 from fd_erp_vertical_templates.coupons import CouponBook
 from fd_erp_vertical_templates.errors import TemplateError
 from fd_erp_vertical_templates.richtext import render as render_rich
+from fd_erp_vertical_templates.stock import StockStore
 from fd_erp_vertical_templates.storefront_theme import (delete_theme_file,
                                                         parse_theme,
                                                         read_theme_file,
@@ -118,6 +119,8 @@ def register_storefront_face(app: FastAPI, settings: Settings,
     coupons = CouponBook(settings.tenant_id, settings.data_dir)
     #: 商品图片对象存储（change storefront-media-rich-content）。
     media = MediaStore(settings)
+    #: 商家自管库存（change merchant-managed-stock）。
+    stock = StockStore(settings.tenant_id, settings.data_dir)
 
     def shop_context(tenant: str) -> Drivers:
         """公开面的「租户闸」：路径里的租户必须等于本进程绑定租户。
@@ -156,6 +159,37 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                     and e.get("status") == "accepted":
                 total += float((e.get("payload") or {}).get("amount") or 0)
         return f"{total:.2f}".rstrip("0").rstrip(".") if total else "0"
+
+    def _release_order_stock(d: Drivers, order_ref: str) -> None:
+        """取消订单回补预占：按订单行把仍跟踪的库存加回（未跟踪键不造条目）。"""
+        try:
+            ev = d.orders._latest(order_ref)
+        except TemplateError:
+            return
+        payload = ev.get("payload") or {}
+        if not payload.get("lines"):
+            for e in reversed(d.orders._events()):
+                p2 = e.get("payload") or {}
+                if e.get("ref") == order_ref and e.get("record") == "order" \
+                        and p2.get("lines"):
+                    payload = p2
+                    break
+        rel: dict[str, int] = {}
+        for ln in payload.get("lines") or []:
+            code = ln.get("product") or ln.get("product_code")
+            if not code:
+                continue
+            try:
+                n = int(float(ln.get("qty") or 0))
+            except (TypeError, ValueError):
+                n = 0
+            if n <= 0:
+                continue
+            vid = (ln.get("variant") or {}).get("id") if isinstance(
+                ln.get("variant"), dict) else None
+            key = f"{code}::{vid}" if vid else str(code)
+            rel[key] = rel.get(key, 0) + n
+        stock.release(rel)
 
     def _products_of(d: Drivers) -> list[dict[str, Any]]:
         day = _today()
@@ -200,7 +234,9 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             if not isinstance(v, dict):
                 continue
             has_own = v.get("price") not in (None, "")
-            variants.append({**v, "sellable": bool(has_own) or price is not None})
+            vstock = stock.get(code, v.get("id"))
+            variants.append({**v, "sellable": bool(has_own) or price is not None,
+                             "stock": vstock})
         return {
             "productId": code,
             "title": payload.get("name"),
@@ -210,8 +246,8 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             "description_html": render_rich(payload.get("description") or ""),
             "specs": payload.get("specs") or {},
             "variants": variants,
-            # 库存信号（change retail-loop-hardening）：无库存源 → null，绝不装 0。
-            "stock": None,
+            # 库存信号（change merchant-managed-stock）：商家跟踪则给真实可售数，否则 null。
+            "stock": stock.get(code),
             "unit_price": price["unit_price"],
             "currency": price["currency"],
             "price_source": price["rule_chain"][0]["rate_source"],
@@ -375,6 +411,19 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             except TemplateError as exc:
                 raise adapt_exception(exc) from exc
 
+        reserve_lines = []
+        for code, qty, _unit, variant in rows:
+            try:
+                n = int(float(qty)) if qty not in (None, "") else 0
+            except (TypeError, ValueError):
+                n = 0
+            if n > 0:
+                reserve_lines.append({"product_code": code, "qty": n,
+                                      **({"variant_id": variant} if variant else {})})
+        try:
+            reservation = stock.reserve(reserve_lines)
+        except TemplateError as exc:
+            raise adapt_exception(exc) from exc
         try:
             out = d.orders.accept_prepaid_order(
                 [{"product_code": code, "qty": qty,
@@ -384,8 +433,10 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                 _today(), channel=channel, ship_to=ship_to,
                 requested_by=("agent" if grant_jti else "storefront"),
                 grant_jti=grant_jti, grant_budget=grant_budget,
-                coupon_rule=coupon_rule)
+                coupon_rule=coupon_rule,
+                stock_status=("verified" if reservation["tracked"] else "unverified"))
         except TemplateError as exc:
+            stock.release(reservation["reserved"])   # 下单失败回滚预占
             raise adapt_exception(exc) from exc
         if coupon_rule:
             coupons.consume(coupon_code)      # 成功后计次（同键重放在上方已回放，不重复计）
@@ -688,7 +739,30 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                                                 requested_by="storefront")
         except TemplateError as exc:
             raise adapt_exception(exc) from exc
+        if out.get("status") == "cancelled" and not out.get("duplicate"):
+            _release_order_stock(d, order_ref)
         return ok_shell(out)
+
+    # ---- 库存（change merchant-managed-stock）----
+    @app.get("/shop/{tenant}/merchant/stock")
+    async def shop_merchant_stock_get(tenant: str, request: Request):
+        _require_merchant(request)
+        shop_context(tenant)
+        return ok_shell({"stock": stock.all()})
+
+    @app.put("/shop/{tenant}/merchant/stock")
+    async def shop_merchant_stock_put(tenant: str, body: dict[str, Any],
+                                      request: Request):
+        _require_merchant(request)
+        shop_context(tenant)
+        items = body.get("items") if isinstance(body, dict) else None
+        if not isinstance(items, list):
+            raise ApiError("INVALID_ARGUMENT", "须提供 items 数组")
+        try:
+            updated = stock.set(items)
+        except TemplateError as exc:
+            raise adapt_exception(exc) from exc
+        return ok_shell({"stock": updated})
 
     # ---- 付款指引（change: close-the-storefront-loop D4）----
     # 投影租户清单的 `settlement`/`payee` 面向买家：收款去向本就该给买家看。
@@ -1033,6 +1107,8 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                                                 requested_by="merchant")
         except TemplateError as exc:
             raise adapt_exception(exc) from exc
+        if out.get("status") == "cancelled" and not out.get("duplicate"):
+            _release_order_stock(d, order_ref)
         return ok_shell(out)
 
     # ---- ACP MCP 绑定（JSON-RPC 子集：initialize / tools/list / tools/call）----

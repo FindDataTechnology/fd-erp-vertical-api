@@ -51,6 +51,8 @@
   `{id,label,price,sellable}`；`sellable` = 有变体价或基础零售价可售。
 - `stock`：能取到可用量给数值，取不到给 `null`（**不装 0**）；缺 `stock` 不影响可售。
 - `description_html`：服务端安全渲染的富文本（前端直接替换，不在 JS 重建 Markdown）。
+- `stock`（change `merchant-managed-stock`）：商家跟踪库存时给真实可售数（下单原子扣减），
+  未跟踪为 `null`；为 0 时店面售罄禁售；`stock_status=verified` 仅当已跟踪并预占成功。
 - 下单行可带 `variantId`：变体价覆盖零售层（缺价回落基础价）；订单回执与查单含
   `stock_status=verified|unverified`（默认 `unverified`，零售单无仓库映射不硬拦）。
 
@@ -90,6 +92,8 @@
 | POST | `/shop/{tenant}/merchant/media` | 商家令牌 | 商家 |
 | GET | `/shop/{tenant}/merchant/theme` | 商家令牌 | 商家 |
 | PUT | `/shop/{tenant}/merchant/theme` | 商家令牌 | 商家 |
+| GET | `/shop/{tenant}/merchant/stock` | 商家令牌 | 商家 |
+| PUT | `/shop/{tenant}/merchant/stock` | 商家令牌 | 商家 |
 | DELETE | `/shop/{tenant}/merchant/theme` | 商家令牌 | 商家 |
 
 ## 2.B 商家操作面（change `close-the-storefront-loop` D1/D2）
