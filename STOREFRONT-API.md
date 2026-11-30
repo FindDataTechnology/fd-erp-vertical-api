@@ -42,6 +42,16 @@
 - **声明出处**：`openspec/changes/establish-ai-native-ecommerce-stack/specs/ecommerce-storefront/spec.md`
   （「公开读面匿名可读且只出零售渠道商品」与「零售价是独立口径且带出处」两条 requirement）。
 
+### 1.1 商品读面的内容/变体/库存/排序（change `retail-loop-hardening`）
+
+- `GET /shop/{tenant}/products` 查询参数：`keyword`、`categoryId`、`offset/limit`、
+  `sort=price_asc|price_desc|title`（默认原序；未知值回落默认）。
+- 商品项含富内容 `images/description/specs`，变体 `variants[]` 每项
+  `{id,label,price,sellable}`；`sellable` = 有变体价或基础零售价可售。
+- `stock`：能取到可用量给数值，取不到给 `null`（**不装 0**）；缺 `stock` 不影响可售。
+- 下单行可带 `variantId`：变体价覆盖零售层（缺价回落基础价）；订单回执与查单含
+  `stock_status=verified|unverified`（默认 `unverified`，零售单无仓库映射不硬拦）。
+
 ## 2. 零售下单（匿名 / 商家）
 
 | 方法 | 路径 | 权限 | 身份 |

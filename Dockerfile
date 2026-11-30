@@ -61,6 +61,7 @@ COPY fd-erp-vertical-api/scripts/agriculture_reminders_probe.py /app/scripts/agr
 #     `python /app/scripts/seed_storefront.py` 铺店面商品/零售价，不再需要 kubectl cp。
 COPY fd-erp-vertical-api/scripts/seed_storefront.py /app/scripts/seed_storefront.py
 COPY fd-erp-vertical-api/scripts/seed_demo.py /app/scripts/seed_demo.py
+COPY fd-erp-vertical-api/scripts/retail_loop_probe.py /app/scripts/retail_loop_probe.py
 
 # 3b) 店目录（change establish-ai-native-trade-discovery 1.x）：与 ERP API 同镜像、
 #     不同入口（`fd-shop-directory serve`）。为什么不单独出片：目录只依赖 fastapi/uvicorn，

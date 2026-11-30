@@ -947,3 +947,44 @@ def test_record_shipment_requires_confirmed(shop):
     got = client.get(f"/shop/{TENANT}/orders/{ref}").json()["data"]
     assert got["shipment"]["tracking_no"] == "SF1"
     assert got["fulfillment_state"] == "shipped"
+
+
+# ==== retail-loop-hardening：变体 / 排序 / 库存信号 ====
+
+
+def test_variant_priced_order(shop):
+    """选变体按其价下单；缺价回落基础价；无此变体被拒。"""
+    client, master, _p, _s = shop
+    snap = master.find_by_code("product", "SKU-001")
+    req = master.update_entity(snap["entity_id"], {"variants": [
+        {"id": "case", "label": "整箱", "price": "56.00"},
+        {"id": "plain", "label": "基础"}]})
+    master.confirm_request(req["request_id"])
+    body = {"lines": [{"productId": "SKU-001", "qty": 1, "variantId": "case"}],
+            "shipTo": {"name": "买家", "phone": "13800000000", "address": "x"}}
+    r = client.post(f"/shop/{TENANT}/orders", json=body)
+    assert r.status_code == 200, r.text
+    d = r.json()["data"]
+    assert float(d["amount_total"]) == 56.0
+    assert d["lines"][0]["variant"]["id"] == "case"
+    assert d["stock_status"] == "unverified"
+    # 缺价变体回落基础价（99）
+    body["lines"][0]["variantId"] = "plain"
+    r2 = client.post(f"/shop/{TENANT}/orders", json=body).json()["data"]
+    assert float(r2["amount_total"]) == 99.0
+    # 无此变体
+    body["lines"][0]["variantId"] = "nope"
+    assert client.post(f"/shop/{TENANT}/orders", json=body).status_code >= 400
+
+
+def test_product_stock_null_and_sorted(shop):
+    """库存无源 → stock=null（不装 0）；排序不改变可售集合。"""
+    client, *_ = shop
+    base = client.get(f"/shop/{TENANT}/products").json()["data"]
+    asc = client.get(f"/shop/{TENANT}/products?sort=price_asc").json()["data"]
+    desc = client.get(f"/shop/{TENANT}/products?sort=price_desc").json()["data"]
+    assert {p["productId"] for p in base} == {p["productId"] for p in asc} == \
+        {p["productId"] for p in desc}
+    assert all(p.get("stock") is None for p in base)
+    prices = [float(p["unit_price"]) for p in asc]
+    assert prices == sorted(prices)

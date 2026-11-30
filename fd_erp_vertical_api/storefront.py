@@ -185,6 +185,14 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         if price is None:
             return None
         payload = snap["payload"]
+        # 变体可售性（change retail-loop-hardening）：变体价自身成立即可售；
+        # 缺变体价时靠基础零售价（本 card 存在即基础可售）。
+        variants = []
+        for v in payload.get("variants") or []:
+            if not isinstance(v, dict):
+                continue
+            has_own = v.get("price") not in (None, "")
+            variants.append({**v, "sellable": bool(has_own) or price is not None})
         return {
             "productId": code,
             "title": payload.get("name"),
@@ -192,7 +200,9 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             "images": payload.get("images") or [],
             "description": payload.get("description") or "",
             "specs": payload.get("specs") or {},
-            "variants": payload.get("variants") or [],
+            "variants": variants,
+            # 库存信号（change retail-loop-hardening）：无库存源 → null，绝不装 0。
+            "stock": None,
             "unit_price": price["unit_price"],
             "currency": price["currency"],
             "price_source": price["rule_chain"][0]["rate_source"],
@@ -206,6 +216,7 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         offset, limit = parse_page_params(q.get("offset"), q.get("limit"))
         keyword = (q.get("keyword") or "").strip().lower()
         category = (q.get("categoryId") or "").strip()
+        sort = (q.get("sort") or "").strip()
         day = _today()
         channel = settings.retail_channel
         codes = (d.master.visible_product_codes(channel_id=channel)
@@ -221,13 +232,19 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             if category and str(card["category"] or "") != category:
                 continue
             cards.append(card)
+        if sort == "price_asc":
+            cards.sort(key=lambda c: float(c["unit_price"]))
+        elif sort == "price_desc":
+            cards.sort(key=lambda c: float(c["unit_price"]), reverse=True)
+        elif sort == "title":
+            cards.sort(key=lambda c: str(c["title"] or ""))
         body = list_shell(cards, offset=offset, limit=limit,
                           extra={"day": day,
                                  "channel": channel,
                                  "caliber_note": "只含零售渠道可见、已上架且有零售价的商品"})
         # ETag 只含「影响结果集的东西」（日期 + 渠道 + 过滤参数 + 窗口），不含任何
         # 内部标识；条件请求命中直接 304，省的是重传，不是重新计算。
-        etag = _etag(day, channel, keyword, category, offset, limit)
+        etag = _etag(day, channel, keyword, category, sort, offset, limit)
         _set_cache_headers(response, etag)
         if request.headers.get("if-none-match") == etag:
             return Response(status_code=304, headers=dict(response.headers))
@@ -312,9 +329,10 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             raise ApiError("INVALID_ARGUMENT", "lines 须为非空数组",
                            detail={"missing": "lines"})
         rows = [(str(r.get("productId") or r.get("product_code") or "").strip(),
-                 r.get("qty"), str(r.get("unit") or ""))
+                 r.get("qty"), str(r.get("unit") or ""),
+                 str(r.get("variantId") or r.get("variant_id") or "").strip())
                 for r in lines if isinstance(r, dict)]
-        if any(not code for code, _q, _u in rows):
+        if any(not code for code, _q, _u, _v in rows):
             raise ApiError("INVALID_ARGUMENT", "订单行缺 productId")
         ship_to = body.get("shipTo")
         if not isinstance(ship_to, dict):
@@ -342,8 +360,10 @@ def register_storefront_face(app: FastAPI, settings: Settings,
 
         try:
             out = d.orders.accept_prepaid_order(
-                [{"product_code": code, "qty": qty, **({"unit": unit} if unit else {})}
-                 for code, qty, unit in rows],
+                [{"product_code": code, "qty": qty,
+                  **({"unit": unit} if unit else {}),
+                  **({"variant_id": variant} if variant else {})}
+                 for code, qty, unit, variant in rows],
                 _today(), channel=channel, ship_to=ship_to,
                 requested_by=("agent" if grant_jti else "storefront"),
                 grant_jti=grant_jti, grant_budget=grant_budget)
@@ -355,6 +375,7 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                   "currency": out["currency"],
                   "settlement_mode": out["settlement_mode"],
                   "payment_state": out["payment_state"],
+                  "stock_status": out.get("stock_status", "unverified"),
                   "lines": out["priced_lines"]}
         if idem:
             _ORDER_IDEMPOTENCY[idem] = result
@@ -413,6 +434,7 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             "currency": payload.get("currency"),
             "lines": payload.get("lines") or [],
             "payment_state": "received" if payments else "awaiting_payment",
+            "stock_status": payload.get("stock_status") or "unverified",
             "refunded_total": _refunded_total(d.orders._events(), order_ref),
             "shipped_to": {"name": (payload.get("ship_to") or {}).get("name")},
             "shipment": ({"carrier": ship.get("carrier"),
