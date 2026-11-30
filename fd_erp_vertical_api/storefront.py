@@ -114,6 +114,16 @@ def _rate_check(client_host: str) -> None:
             _RATE_BUCKETS.pop(key, None)
 
 
+def _mask_phone(phone: Any) -> str:
+    """脱敏收货人电话：保留首尾、掩中间（change storefront-privacy）。"""
+    s = str(phone or "").strip()
+    if len(s) <= 4:
+        return "*" * len(s)
+    if len(s) <= 7:
+        return s[0] + "*" * (len(s) - 2) + s[-1]
+    return s[:3] + "*" * (len(s) - 7) + s[-4:]
+
+
 def register_storefront_face(app: FastAPI, settings: Settings,
                              drivers: Drivers) -> None:
     """注册 `/shop/{tenant}/...` 公开读面。"""
@@ -683,7 +693,7 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             "refund_state": _refund_state,
             "timeline": timeline,
             "shipped_to": {"name": (payload.get("ship_to") or {}).get("name"),
-                           "phone": (payload.get("ship_to") or {}).get("phone")},
+                           "phone": _mask_phone((payload.get("ship_to") or {}).get("phone"))},
             **({"buyer_note": payload["buyer_note"]} if payload.get("buyer_note") else {}),
             "shipment": ({"carrier": ship.get("carrier"),
                           "tracking_no": ship.get("tracking_no"),

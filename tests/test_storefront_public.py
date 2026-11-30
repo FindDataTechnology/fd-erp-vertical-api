@@ -247,6 +247,10 @@ def test_anonymous_order_roundtrip(shop):
     got = client.get(f"/shop/{TENANT}/orders/{body['order_ref']}", headers={})
     assert got.status_code == 200
     assert got.json()["data"]["status"] == "pending"
+    # storefront-privacy：自查读面脱敏电话，不返回完整号码
+    assert SHIP["phone"] not in json.dumps(got.json())
+    masked = got.json()["data"]["shipped_to"]["phone"]
+    assert masked.startswith("139") and "*" in masked and masked.endswith("0000")
 
 
 def test_order_missing_shipping_is_rejected_with_field(shop):
@@ -1620,11 +1624,12 @@ def test_product_qa_flow(shop):
     assert public and public[0]["answer"] == "现货，今天发"
 
 
-def test_order_read_includes_phone(shop):
+def test_order_read_masks_phone(shop):
+    """storefront-privacy：匿名自查读面脱敏电话，不返回完整号码。"""
     client, *_ = shop
     ref = _order(client).json()["data"]["order_ref"]
     d = client.get(f"/shop/{TENANT}/orders/{ref}").json()["data"]
-    assert d["shipped_to"]["phone"] == "13800000000"
+    assert d["shipped_to"]["phone"] == "138****0000"
 
 
 # ==== storefront-refund-closure ====
