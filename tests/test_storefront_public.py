@@ -1199,3 +1199,47 @@ def test_stock_untracked_unverified(shop):
     d = _order(client, None).json()["data"]
     assert d["stock_status"] == "unverified"
     assert client.get(f"/shop/{TENANT}/products/SKU-001").json()["data"]["stock"] is None
+
+
+# ==== storefront-ops-batch ====
+
+
+def test_auto_promo_best_tier(shop):
+    client, *_ = shop
+    for th, red in [("50", "5"), ("80", "30")]:
+        client.post(f"/shop/{TENANT}/merchant/promos", headers=MERCHANT_H,
+                    json={"threshold": th, "reduce": red})
+    # SKU-001 = 99：满足 50 与 80，选立减最大（30）→ 69
+    d = _order(client).json()["data"]
+    assert float(d["amount_total"]) == 69.0, d
+    assert d["promo"]["reduce"] == "30"
+
+
+def test_promo_not_met(shop):
+    client, *_ = shop
+    client.post(f"/shop/{TENANT}/merchant/promos", headers=MERCHANT_H,
+                json={"threshold": "1000", "reduce": "100"})
+    d = _order(client).json()["data"]
+    assert float(d["amount_total"]) == 99.0 and not d.get("promo")
+
+
+def test_promo_then_coupon(shop):
+    client, *_ = shop
+    client.post(f"/shop/{TENANT}/merchant/promos", headers=MERCHANT_H,
+                json={"threshold": "50", "reduce": "10"})
+    client.post(f"/shop/{TENANT}/merchant/coupons", headers=MERCHANT_H,
+                json={"code": "T10", "kind": "percent", "value": "10"})
+    # 99-10=89，再 10% → 80.1
+    d = _order(client, "T10").json()["data"]
+    assert float(d["amount_total"]) == 80.1, d
+
+
+def test_stock_reservation_stored_and_released(shop):
+    client, *_ = shop
+    _set_stock(client, [{"code": "SKU-001", "qty": 5}])
+    body = {"lines": [{"productId": "SKU-001", "qty": 2}],
+            "shipTo": {"name": "买家", "phone": "1", "address": "x"}}
+    ref = client.post(f"/shop/{TENANT}/orders", json=body).json()["data"]["order_ref"]
+    assert client.get(f"/shop/{TENANT}/products/SKU-001").json()["data"]["stock"] == 3
+    client.post(f"/shop/{TENANT}/orders/{ref}/cancel")
+    assert client.get(f"/shop/{TENANT}/products/SKU-001").json()["data"]["stock"] == 5

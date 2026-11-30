@@ -33,6 +33,7 @@ from fd_erp_vertical_templates.conversion_events import ConversionLog, ORDER_KIN
 from fd_erp_vertical_templates.coupons import CouponBook
 from fd_erp_vertical_templates.errors import TemplateError
 from fd_erp_vertical_templates.richtext import render as render_rich
+from fd_erp_vertical_templates.promotions import PromoBook
 from fd_erp_vertical_templates.stock import StockStore
 from fd_erp_vertical_templates.storefront_theme import (delete_theme_file,
                                                         parse_theme,
@@ -121,6 +122,8 @@ def register_storefront_face(app: FastAPI, settings: Settings,
     media = MediaStore(settings)
     #: 商家自管库存（change merchant-managed-stock）。
     stock = StockStore(settings.tenant_id, settings.data_dir)
+    #: 自动满减（change storefront-ops-batch）。
+    promos = PromoBook(settings.tenant_id, settings.data_dir)
 
     def shop_context(tenant: str) -> Drivers:
         """公开面的「租户闸」：路径里的租户必须等于本进程绑定租户。
@@ -174,6 +177,10 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                         and p2.get("lines"):
                     payload = p2
                     break
+        stored = payload.get("stock_reservation")
+        if isinstance(stored, dict) and stored:
+            stock.release({str(k): int(v) for k, v in stored.items()})
+            return
         rel: dict[str, int] = {}
         for ln in payload.get("lines") or []:
             code = ln.get("product") or ln.get("product_code")
@@ -434,6 +441,8 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                 requested_by=("agent" if grant_jti else "storefront"),
                 grant_jti=grant_jti, grant_budget=grant_budget,
                 coupon_rule=coupon_rule,
+                promo_rules=promos.active(_today()),
+                stock_reservation=reservation["reserved"],
                 stock_status=("verified" if reservation["tracked"] else "unverified"))
         except TemplateError as exc:
             stock.release(reservation["reserved"])   # 下单失败回滚预占
@@ -446,6 +455,7 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                   "subtotal": out.get("subtotal"),
                   "discount": out.get("discount", "0"),
                   **({"coupon": out["coupon"]} if out.get("coupon") else {}),
+                  **({"promo": out["promo"]} if out.get("promo") else {}),
                   "currency": out["currency"],
                   "settlement_mode": out["settlement_mode"],
                   "payment_state": out["payment_state"],
@@ -508,6 +518,7 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             "subtotal": payload.get("subtotal", payload.get("amount_total")),
             "discount": payload.get("discount", "0"),
             **({"coupon": payload["coupon"]} if payload.get("coupon") else {}),
+            **({"promo": payload["promo"]} if payload.get("promo") else {}),
             "currency": payload.get("currency"),
             "lines": payload.get("lines") or [],
             "payment_state": "received" if payments else "awaiting_payment",
@@ -763,6 +774,36 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         except TemplateError as exc:
             raise adapt_exception(exc) from exc
         return ok_shell({"stock": updated})
+
+    # ---- 自动满减（change storefront-ops-batch）----
+    @app.get("/shop/{tenant}/merchant/promos")
+    async def shop_merchant_promos_list(tenant: str, request: Request):
+        _require_merchant(request)
+        shop_context(tenant)
+        return ok_shell({"promos": promos.list()})
+
+    @app.post("/shop/{tenant}/merchant/promos", status_code=201)
+    async def shop_merchant_promos_create(tenant: str, body: dict[str, Any],
+                                          request: Request):
+        _require_merchant(request)
+        shop_context(tenant)
+        try:
+            rec = promos.upsert(body if isinstance(body, dict) else {})
+        except TemplateError as exc:
+            raise adapt_exception(exc) from exc
+        return ok_shell(rec)
+
+    @app.post("/shop/{tenant}/merchant/promos/{promo_id}/active")
+    async def shop_merchant_promos_active(tenant: str, promo_id: str,
+                                          request: Request,
+                                          body: dict[str, Any] | None = None):
+        _require_merchant(request)
+        shop_context(tenant)
+        try:
+            rec = promos.set_active(promo_id, bool((body or {}).get("active")))
+        except TemplateError as exc:
+            raise adapt_exception(exc) from exc
+        return ok_shell(rec)
 
     # ---- 付款指引（change: close-the-storefront-loop D4）----
     # 投影租户清单的 `settlement`/`payee` 面向买家：收款去向本就该给买家看。

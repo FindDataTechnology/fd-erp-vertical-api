@@ -74,6 +74,8 @@ SHOP_PATHS: dict[str, str] = {
     "/shop/{tenant}/merchant/coupons/{code}/active": "商家优惠券启停（要商家身份）",
     "/shop/{tenant}/merchant/media": "商家图片上传（要商家身份；落 RustFS，回站内 URL）",
     "/shop/{tenant}/merchant/stock": "商家人工设定可售库存（要商家身份；下单原子预占）",
+    "/shop/{tenant}/merchant/promos": "商家满减规则列表/创建（要商家身份）",
+    "/shop/{tenant}/merchant/promos/{promo_id}/active": "商家满减启停（要商家身份）",
     "/shop/{tenant}/merchant/orders/{order_ref}/shipment": "商家登记发货（要商家身份；只记承运商+运单号）",
     # ACP（change acp-checkout-surface）：外部 AI 买家建会话/查会话/complete；匿名族。
     "/shop/{tenant}/acp/checkout_sessions": "ACP 建结账会话（匿名；服务端取价建预付单）",
