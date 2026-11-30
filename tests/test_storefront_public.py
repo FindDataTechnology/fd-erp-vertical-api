@@ -1741,3 +1741,25 @@ def test_variant_stock_exposed(shop):
     card = client.get(f"/shop/{TENANT}/products/SKU-001").json()["data"]
     v = card["variants"][0]
     assert v["id"] == "v1" and v["stock"] == 0
+
+
+# ==== storefront-order-timeline ====
+
+
+def test_order_timeline(shop):
+    client, *_ = shop
+    d = _order(client).json()["data"]
+    ref = d["order_ref"]
+    client.post(f"/shop/{TENANT}/merchant/orders/{ref}/payment", headers=MERCHANT_H,
+                json={"amount": d["amount_total"], "proofRef": "P"})
+    client.post(f"/shop/{TENANT}/merchant/orders/{ref}/confirm", headers=MERCHANT_H)
+    client.post(f"/shop/{TENANT}/merchant/orders/{ref}/shipment", headers=MERCHANT_H,
+                json={"carrier": "顺丰", "trackingNo": "SF-T"})
+    got = client.get(f"/shop/{TENANT}/orders/{ref}").json()["data"]
+    kinds = [t["kind"] for t in got["timeline"]]
+    assert "order:proposed" in kinds and "payment_received" in kinds
+    assert "shipment" in kinds
+    ship = next(t for t in got["timeline"] if t["kind"] == "shipment")
+    assert ship["tracking_no"] == "SF-T"
+    blob = json.dumps(got["timeline"], ensure_ascii=False)
+    assert "grant_jti" not in blob and "budget" not in blob

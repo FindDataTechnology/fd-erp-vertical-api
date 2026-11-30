@@ -600,6 +600,31 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             _rf = _am = 0.0
         _refund_state = ("none" if _rf <= 0 else
                          ("refunded" if _am and _rf >= _am else "refunded_partial"))
+        timeline = []
+        for e in d.orders._events():
+            rec = e.get("record")
+            relevant = ((rec == "order" and e.get("ref") == order_ref)
+                        or (e.get("order_ref") == order_ref and rec in
+                            ("payment_received", "shipment", "receipt",
+                             "return_requested", "return_decision", "refund_recorded")))
+            if not relevant:
+                continue
+            p3 = e.get("payload") or {}
+            item = {"kind": rec,
+                    "status": e.get("status") or e.get("event"),
+                    "by": e.get("requested_by") or e.get("decided_by") or ""}
+            if rec == "order":
+                item["kind"] = f"order:{e.get('event')}"
+            if rec in ("payment_received", "refund_recorded"):
+                item["amount"] = p3.get("amount")
+            if rec == "shipment":
+                item["carrier"] = p3.get("carrier")
+                item["tracking_no"] = p3.get("tracking_no")
+                item["shipped_at"] = p3.get("shipped_at")
+            if rec in ("return_requested", "return_decision"):
+                item["reason"] = p3.get("reason")
+            timeline.append(item)
+        timeline = timeline[-30:]
         _rr = None
         if decided:
             _rr = (decided.get("payload") or {}).get("reason")
@@ -620,6 +645,7 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             "stock_status": payload.get("stock_status") or "unverified",
             "refunded_total": _refunded,
             "refund_state": _refund_state,
+            "timeline": timeline,
             "shipped_to": {"name": (payload.get("ship_to") or {}).get("name"),
                            "phone": (payload.get("ship_to") or {}).get("phone")},
             **({"buyer_note": payload["buyer_note"]} if payload.get("buyer_note") else {}),
