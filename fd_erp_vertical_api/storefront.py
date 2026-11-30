@@ -204,6 +204,40 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             rel[key] = rel.get(key, 0) + n
         stock.release(rel)
 
+    def _sales_by_product(d: Drivers, days: int = 30) -> dict[str, dict[str, Any]]:
+        """近 days 天销量/金额（从订单事件聚合；取消单不计）。"""
+        from datetime import date as _d, timedelta as _td
+        cutoff = (_d.today() - _td(days=days)).isoformat()
+        events = d.orders._events()
+        cancelled = {e.get("ref") for e in events
+                     if e.get("record") == "order" and e.get("status") == "cancelled"}
+        agg: dict[str, dict[str, Any]] = {}
+        for e in events:
+            if e.get("record") != "order" or e.get("ref") in cancelled:
+                continue
+            p = e.get("payload") or {}
+            day = str(p.get("day") or "")
+            if day and day < cutoff:
+                continue
+            for ln in p.get("lines") or []:
+                code = ln.get("product") or ln.get("product_code")
+                if not code:
+                    continue
+                try:
+                    q = int(float(ln.get("qty") or 0))
+                except (TypeError, ValueError):
+                    continue
+                if q <= 0:
+                    continue
+                a = agg.setdefault(code, {"product": code, "qty": 0, "revenue": 0.0})
+                a["qty"] += q
+                try:
+                    a["revenue"] += float(ln.get("line_total")
+                                          or (float(ln.get("unit_price") or 0) * q))
+                except (TypeError, ValueError):
+                    pass
+        return agg
+
     def _products_of(d: Drivers) -> list[dict[str, Any]]:
         day = _today()
         out: list[dict[str, Any]] = []
@@ -297,6 +331,10 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             cards.sort(key=lambda c: float(c["unit_price"]), reverse=True)
         elif sort == "title":
             cards.sort(key=lambda c: str(c["title"] or ""))
+        elif sort == "sales":
+            smap = _sales_by_product(d)
+            cards.sort(key=lambda c: smap.get(c["productId"], {}).get("qty", 0),
+                       reverse=True)
         body = list_shell(cards, offset=offset, limit=limit,
                           extra={"day": day,
                                  "channel": channel,
@@ -878,6 +916,16 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         except TemplateError as exc:
             raise adapt_exception(exc) from exc
         return ok_shell(out)
+
+    # ---- 商家报表（change storefront-insights-and-favorites）----
+    @app.get("/shop/{tenant}/merchant/reports")
+    async def shop_merchant_reports(tenant: str, request: Request):
+        _require_merchant(request)
+        d = shop_context(tenant)
+        sales = _sales_by_product(d)
+        top = sorted(sales.values(), key=lambda x: x["qty"], reverse=True)[:10]
+        low = [{"code": k, "qty": v} for k, v in stock.all().items() if v <= 5]
+        return ok_shell({"days": 30, "top_products": top, "low_stock": low})
 
     # ---- 付款指引（change: close-the-storefront-loop D4）----
     # 投影租户清单的 `settlement`/`payee` 面向买家：收款去向本就该给买家看。

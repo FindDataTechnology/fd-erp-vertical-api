@@ -77,6 +77,7 @@ SHOP_PATHS: dict[str, str] = {
     "/shop/{tenant}/merchant/media": "商家图片上传（要商家身份；落 RustFS，回站内 URL）",
     "/shop/{tenant}/merchant/stock": "商家人工设定可售库存（要商家身份；下单原子预占）",
     "/shop/{tenant}/merchant/profile": "商家营业开关/公告（要商家身份）",
+    "/shop/{tenant}/merchant/reports": "商家报表：热销+低库存（要商家身份）",
     "/shop/{tenant}/merchant/promos": "商家满减规则列表/创建（要商家身份）",
     "/shop/{tenant}/merchant/promos/{promo_id}/active": "商家满减启停（要商家身份）",
     "/shop/{tenant}/merchant/reviews": "商家评价列表（要商家身份）",

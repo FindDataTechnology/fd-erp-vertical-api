@@ -53,6 +53,8 @@
   `{id,label,price,sellable}`；`sellable` = 有变体价或基础零售价可售。
 - `stock`：能取到可用量给数值，取不到给 `null`（**不装 0**）；缺 `stock` 不影响可售。
 - `description_html`：服务端安全渲染的富文本（前端直接替换，不在 JS 重建 Markdown）。
+- 报表（change `storefront-insights-and-favorites`）：`/merchant/reports` 返回近 30 天热销与低库存；
+  `/products?sort=sales` 按销量降序；店面支持本机收藏。
 - 营业开关/公告（change `storefront-store-controls`）：`storefront-profile` 增 `open/announcement`；
   关闭时下单被拒「暂停接单」；下单可带 `note`（≤200）记入订单 `buyer_note`。
 - 自动满减（change `storefront-ops-batch`）：启用且期内的满减中，下单自动选小计满足门槛且
@@ -101,6 +103,7 @@
 | PUT | `/shop/{tenant}/merchant/theme` | 商家令牌 | 商家 |
 | GET | `/shop/{tenant}/merchant/stock` | 商家令牌 | 商家 |
 | GET | `/shop/{tenant}/merchant/profile` | 商家令牌 | 商家 |
+| GET | `/shop/{tenant}/merchant/reports` | 商家令牌 | 商家 |
 | PUT | `/shop/{tenant}/merchant/profile` | 商家令牌 | 商家 |
 | GET | `/shop/{tenant}/merchant/promos` | 商家令牌 | 商家 |
 | POST | `/shop/{tenant}/merchant/promos` | 商家令牌 | 商家 |

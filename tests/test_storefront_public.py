@@ -1304,3 +1304,27 @@ def test_announcement_public_and_buyer_note(shop):
     ref = client.post(f"/shop/{TENANT}/orders", json=body).json()["data"]["order_ref"]
     got = client.get(f"/shop/{TENANT}/orders/{ref}").json()["data"]
     assert got["buyer_note"] == "放门口"
+
+
+# ==== storefront-insights-and-favorites ====
+
+
+def test_sort_sales_and_reports(shop):
+    client, master, pricing, _s = shop
+    pricing.confirm_rule(pricing.add_rule(_retail_rule(product="SKU-002"))["request_id"])
+
+    def order(code, qty):
+        b = {"lines": [{"productId": code, "qty": qty}],
+             "shipTo": {"name": "买家", "phone": "1", "address": "x"}}
+        return client.post(f"/shop/{TENANT}/orders", json=b).status_code
+    assert order("SKU-001", 1) == 200
+    assert order("SKU-002", 3) == 200
+    ids = [p["productId"] for p in
+           client.get(f"/shop/{TENANT}/products?sort=sales").json()["data"]]
+    assert ids[0] == "SKU-002", ids
+    rep = client.get(f"/shop/{TENANT}/merchant/reports", headers=MERCHANT_H).json()["data"]
+    assert rep["top_products"][0]["product"] == "SKU-002"
+    assert rep["top_products"][0]["qty"] == 3
+    _set_stock(client, [{"code": "SKU-001", "qty": 2}])
+    rep2 = client.get(f"/shop/{TENANT}/merchant/reports", headers=MERCHANT_H).json()["data"]
+    assert any(x["code"] == "SKU-001" for x in rep2["low_stock"])
