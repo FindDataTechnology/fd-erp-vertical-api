@@ -99,6 +99,7 @@
 |---|---|---|---|
 | POST | `/shop/{tenant}/orders` | 无（预付单不占信用） | 匿名 |
 | POST | `/shop/{tenant}/products/{product_id}/reviews` | 无（匿名提交，待审，限流） | 匿名 |
+| POST | `/shop/{tenant}/products/{product_id}/questions` | 无（匿名提问，待审，限流） | 匿名 |
 | GET | `/shop/{tenant}/orders/{order_ref}` | 无（凭不透明单号） | 匿名 |
 | POST | `/shop/{tenant}/orders/lookup` | 无（手机号+收货人找回，限流，最小字段） | 匿名 |
 | POST | `/shop/{tenant}/orders/{order_ref}/cancel` | 无（凭不透明单号，仅未付款，幂等） | 匿名 |
