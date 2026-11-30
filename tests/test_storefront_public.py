@@ -1625,3 +1625,22 @@ def test_order_read_includes_phone(shop):
     ref = _order(client).json()["data"]["order_ref"]
     d = client.get(f"/shop/{TENANT}/orders/{ref}").json()["data"]
     assert d["shipped_to"]["phone"] == "13800000000"
+
+
+# ==== storefront-refund-closure ====
+
+
+def test_refund_state(shop):
+    client, *_ = shop
+    d = _order(client).json()["data"]
+    ref = d["order_ref"]
+    assert client.get(f"/shop/{TENANT}/orders/{ref}").json()["data"]["refund_state"] == "none"
+    client.post(f"/shop/{TENANT}/merchant/orders/{ref}/payment", headers=MERCHANT_H,
+                json={"amount": d["amount_total"], "proofRef": "P"})
+    client.post(f"/shop/{TENANT}/merchant/orders/{ref}/refund", headers=MERCHANT_H,
+                json={"amount": "30", "proofRef": "R1"})
+    assert client.get(f"/shop/{TENANT}/orders/{ref}").json()["data"]["refund_state"] == "refunded_partial"
+    client.post(f"/shop/{TENANT}/merchant/orders/{ref}/refund", headers=MERCHANT_H,
+                json={"amount": "69", "proofRef": "R2"})
+    got = client.get(f"/shop/{TENANT}/orders/{ref}").json()["data"]
+    assert got["refund_state"] == "refunded"

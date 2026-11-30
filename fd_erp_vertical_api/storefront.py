@@ -581,6 +581,14 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                      if e.get("record") == "return_decision"
                      and e.get("order_ref") == order_ref]
         decided = decisions[-1] if decisions else None
+        _refunded = _refunded_total(d.orders._events(), order_ref)
+        _amt = payload.get("amount_total")
+        try:
+            _rf = float(_refunded or 0); _am = float(_amt or 0)
+        except (TypeError, ValueError):
+            _rf = _am = 0.0
+        _refund_state = ("none" if _rf <= 0 else
+                         ("refunded" if _am and _rf >= _am else "refunded_partial"))
         _rr = None
         if decided:
             _rr = (decided.get("payload") or {}).get("reason")
@@ -599,7 +607,8 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             "lines": payload.get("lines") or [],
             "payment_state": "received" if payments else "awaiting_payment",
             "stock_status": payload.get("stock_status") or "unverified",
-            "refunded_total": _refunded_total(d.orders._events(), order_ref),
+            "refunded_total": _refunded,
+            "refund_state": _refund_state,
             "shipped_to": {"name": (payload.get("ship_to") or {}).get("name"),
                            "phone": (payload.get("ship_to") or {}).get("phone")},
             **({"buyer_note": payload["buyer_note"]} if payload.get("buyer_note") else {}),
