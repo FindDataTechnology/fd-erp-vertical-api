@@ -60,6 +60,11 @@ _ORDER_IDEMPOTENCY: dict[str, dict[str, Any]] = {}
 #: ACP 购物车（change acp-carts）：进程内、每租户一份，无状态机（规范：cart 只有存在/404）。
 #: shortcut: 重启即失；ACP cart 明确不是订单，转换到 checkout 在规范里也是推迟项。
 _ACP_CARTS: dict[tuple[str, str], dict[str, Any]] = {}
+
+#: PayPal 绑定（change storefront-payment-integrity）：order_ref → 为它创建的
+#: paypal_order_id 与应付金额。捕获时校验回执与订单绑定、金额一致，防止拿他单回执
+#: 把本单标记为已到账。键为 (tenant_id, order_ref)，持久化到 data_dir。
+_PAYPAL_BINDINGS: dict[tuple[str, str], dict[str, Any]] = {}
 _ACP_CART_MAX = 1000
 
 
@@ -182,6 +187,30 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                     and e.get("status") == "accepted":
                 total += float((e.get("payload") or {}).get("amount") or 0)
         return f"{total:.2f}".rstrip("0").rstrip(".") if total else "0"
+
+    def _payment_state(paid_sum: float, amount_total: Any) -> str:
+        """到账覆盖度：0 待付 / 介于 0 与应付之间 partial / 达应付 received。"""
+        try:
+            amt = float(amount_total or 0)
+        except (TypeError, ValueError):
+            amt = 0.0
+        if paid_sum <= 0:
+            return "awaiting_payment"
+        if amt > 0 and paid_sum + 1e-9 < amt:
+            return "partial"
+        return "received"
+
+    def _paid_sum_for(events: list[dict[str, Any]], order_ref: str) -> float:
+        total = 0.0
+        for e in events:
+            if e.get("record") == "payment_received" \
+                    and e.get("order_ref") == order_ref \
+                    and e.get("status") == "accepted":
+                try:
+                    total += float((e.get("payload") or {}).get("amount") or 0)
+                except (TypeError, ValueError):
+                    continue
+        return total
 
     def _order_email(d: Drivers, order_ref: str) -> str:
         try:
@@ -687,7 +716,8 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             **({"promo": payload["promo"]} if payload.get("promo") else {}),
             "currency": payload.get("currency"),
             "lines": payload.get("lines") or [],
-            "payment_state": "received" if payments else "awaiting_payment",
+            "payment_state": _payment_state(_paid_sum_for(d.orders._events(), order_ref),
+                                            payload.get("amount_total")),
             "stock_status": payload.get("stock_status") or "unverified",
             "refunded_total": _refunded,
             "refund_state": _refund_state,
@@ -750,9 +780,14 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         _require_merchant(request)
         d = shop_context(tenant)
         events = d.orders._events()
-        paid = {e.get("order_ref") for e in events
-                if e.get("record") == "payment_received"
-                and e.get("status") == "accepted"}
+        paid_sum: dict[str, float] = {}
+        for e in events:
+            if e.get("record") == "payment_received" and e.get("status") == "accepted":
+                try:
+                    paid_sum[e.get("order_ref")] = paid_sum.get(e.get("order_ref"), 0.0) + float(
+                        (e.get("payload") or {}).get("amount") or 0)
+                except (TypeError, ValueError):
+                    continue
         latest: dict[str, dict[str, Any]] = {}
         for ev in events:
             payload = ev.get("payload") or {}
@@ -772,7 +807,8 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             "ordered_at": (full.get(ref) or ev.get("payload") or {}).get("day"),
             "amount_total": (full.get(ref) or ev.get("payload") or {}).get("amount_total"),
             "currency": (full.get(ref) or ev.get("payload") or {}).get("currency"),
-            "payment_state": "received" if ref in paid else "awaiting_payment",
+            "payment_state": _payment_state(paid_sum.get(ref, 0.0),
+                                            (full.get(ref) or ev.get("payload") or {}).get("amount_total")),
             "fulfillment_state": "handed_off" if ref in handoffs else "unfulfilled",
             "refunded_total": _refunded_total(events, ref),
             "buyer": ((full.get(ref) or ev.get("payload") or {}).get("ship_to") or {}).get("name") or "",
@@ -814,6 +850,11 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                            None)
             return ok_shell({"order_ref": order_ref, "status": "confirmed",
                              "handoff_ref": handoff, "duplicate": True})
+        _paid = _paid_sum_for(d.orders._events(), order_ref)
+        if _payment_state(_paid, payload.get("amount_total")) != "received":
+            raise ApiError("WORKFLOW_STATE", "订单未全额到账，不能确认发货",
+                           detail={"paid": _paid,
+                                   "amount_total": payload.get("amount_total")})
         decided_by = str((body or {}).get("decidedBy") or "merchant")
         try:
             out = d.orders.confirm_order(latest["request_id"],
@@ -1133,8 +1174,14 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         _require_merchant(request)
         d = shop_context(tenant)
         events = d.orders._events()
-        paid = {e.get("order_ref") for e in events
-                if e.get("record") == "payment_received" and e.get("status") == "accepted"}
+        paid_sum: dict[str, float] = {}
+        for e in events:
+            if e.get("record") == "payment_received" and e.get("status") == "accepted":
+                try:
+                    paid_sum[e.get("order_ref")] = paid_sum.get(e.get("order_ref"), 0.0) + float(
+                        (e.get("payload") or {}).get("amount") or 0)
+                except (TypeError, ValueError):
+                    continue
         latest: dict[str, dict[str, Any]] = {}
         for e in events:
             if e.get("record") != "order":
@@ -1164,7 +1211,7 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             lines = "; ".join(f"{ln.get('product')}x{ln.get('qty')}"
                               for ln in p2.get("lines") or [])
             out.append(",".join(esc(x) for x in [
-                ref, day, st, "received" if ref in paid else "awaiting",
+                ref, day, st, _payment_state(paid_sum.get(ref, 0.0), p2.get("amount_total")),
                 p2.get("amount_total"), p2.get("currency"), coupon, promo,
                 p2.get("buyer_note") or "", (p2.get("ship_to") or {}).get("name") or "",
                 lines]))
@@ -1258,8 +1305,14 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         from datetime import date as _d, timedelta as _td
         cutoff = (_d.today() - _td(days=90)).isoformat()
         events = d.orders._events()
-        paid = {e.get("order_ref") for e in events
-                if e.get("record") == "payment_received" and e.get("status") == "accepted"}
+        paid_sum: dict[str, float] = {}
+        for e in events:
+            if e.get("record") == "payment_received" and e.get("status") == "accepted":
+                try:
+                    paid_sum[e.get("order_ref")] = paid_sum.get(e.get("order_ref"), 0.0) + float(
+                        (e.get("payload") or {}).get("amount") or 0)
+                except (TypeError, ValueError):
+                    continue
         cancelled = {e.get("ref") for e in events
                      if e.get("record") == "order" and e.get("status") == "cancelled"}
         full: dict[str, dict[str, Any]] = {}
@@ -1284,7 +1337,8 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                 continue
             out.append({"order_ref": ref, "ordered_at": day,
                         "status": "cancelled" if ref in cancelled else latest_status.get(ref),
-                        "payment_state": "received" if ref in paid else "awaiting_payment",
+                        "payment_state": _payment_state(paid_sum.get(ref, 0.0),
+                                                        p2.get("amount_total")),
                         "amount_total": p2.get("amount_total"),
                         "currency": p2.get("currency")})
         out.sort(key=lambda x: str(x.get("ordered_at") or ""), reverse=True)
@@ -2010,6 +2064,31 @@ def register_storefront_face(app: FastAPI, settings: Settings,
     # 与 GET /orders/{order_ref} 同一能力模型。未接商户号 = NOT_WIRED 如实 501，
     # **不回落任何自建直连**（模板层 payment_direct_call_gate 守主机名）。
     #: seam: 测试注入假运行时（真链路在无商户号时本就 NOT_WIRED，无法在线实测）
+    def _paypal_bindings_path():
+        return Path(settings.data_dir) / f"paypal-bindings-{settings.tenant_id}.json"
+
+    def _load_paypal_bindings() -> None:
+        try:
+            body = json.loads(_paypal_bindings_path().read_text(encoding="utf-8"))
+        except (FileNotFoundError, OSError, json.JSONDecodeError):
+            return
+        for ref, b in (body.get("bindings") or {}).items():
+            if isinstance(b, dict):
+                _PAYPAL_BINDINGS[(settings.tenant_id, str(ref))] = b
+
+    def _save_paypal_bindings() -> None:
+        import os as _os
+        rows = {ref: b for (t, ref), b in _PAYPAL_BINDINGS.items()
+                if t == settings.tenant_id}
+        path = _paypal_bindings_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = Path(str(path) + ".tmp")
+        tmp.write_text(json.dumps({"tenant_id": settings.tenant_id, "bindings": rows},
+                                  ensure_ascii=False) + "\n", encoding="utf-8")
+        _os.replace(tmp, path)
+
+    _load_paypal_bindings()
+
     def _paypal_checkout():
         return PayPalCheckout(connection=f"paypal-{settings.tenant_id}")
 
@@ -2034,6 +2113,9 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         _rate_check(request.client.host if request.client else "unknown")
         d = shop_context(tenant)
         payload = _prepaid_order_payload(d, order_ref)
+        _st = d.orders._latest(order_ref).get("status")
+        if _st in ("cancelled", "confirmed"):
+            raise ApiError("WORKFLOW_STATE", f"订单状态为 {_st}，不可发起收款")
         if any(e.get("record") == "payment_received"
                and e.get("order_ref") == order_ref and e.get("status") == "accepted"
                for e in d.orders._events()):
@@ -2045,6 +2127,13 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                 currency=str(payload.get("currency") or settings.base_currency))
         except TemplateError as exc:
             raise adapt_exception(exc) from exc
+        _PAYPAL_BINDINGS[(settings.tenant_id, order_ref)] = {
+            "paypal_order_id": str(out["paypal_order_id"]),
+            "amount": str(payload.get("amount_total") or ""),
+            "currency": str(payload.get("currency") or settings.base_currency),
+            "created_at": _today(),
+        }
+        _save_paypal_bindings()
         return ok_shell({"order_ref": order_ref,
                          "paypal_order_id": out["paypal_order_id"],
                          "status": out["status"],
@@ -2061,11 +2150,19 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         """
         _rate_check(request.client.host if request.client else "unknown")
         d = shop_context(tenant)
-        _prepaid_order_payload(d, order_ref)  # 越店/B2B 一律 404
+        payload = _prepaid_order_payload(d, order_ref)  # 越店/B2B 一律 404
+        _st = d.orders._latest(order_ref).get("status")
+        if _st in ("cancelled", "confirmed"):
+            raise ApiError("WORKFLOW_STATE", f"订单状态为 {_st}，不可捕获收款")
         paypal_order_id = str(body.get("paypalOrderId") or "").strip()
         if not paypal_order_id:
             raise ApiError("INVALID_ARGUMENT", "须提供批准后的 paypalOrderId",
                            detail={"missing": "paypalOrderId"})
+        binding = _PAYPAL_BINDINGS.get((settings.tenant_id, order_ref))
+        if not binding or str(binding.get("paypal_order_id")) != paypal_order_id:
+            raise ApiError("WORKFLOW_STATE",
+                           "该 paypalOrderId 不是为本订单创建的，拒绝登记到账",
+                           detail={"order_ref": order_ref})
         try:
             cap = _paypal_checkout().capture_order(paypal_order_id=paypal_order_id)
         except TemplateError as exc:
@@ -2076,6 +2173,16 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                            "不登记到账、订单停留待付款",
                            detail={"paypal_order_id": cap["paypal_order_id"],
                                    "status": cap["status"]})
+        try:
+            _cap_amt = float(cap.get("amount") or 0)
+            _exp_amt = float(payload.get("amount_total") or 0)
+        except (TypeError, ValueError):
+            _cap_amt = _exp_amt = 0.0
+        if not _exp_amt or abs(_cap_amt - _exp_amt) > 1e-6:
+            raise ApiError("WORKFLOW_STATE",
+                           "捕获金额与订单应付不一致，拒绝登记到账",
+                           detail={"captured": cap.get("amount"),
+                                   "amount_total": payload.get("amount_total")})
         try:
             rec = d.orders.record_payment_received(
                 order_ref,
