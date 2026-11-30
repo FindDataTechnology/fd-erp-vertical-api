@@ -167,9 +167,13 @@ complete（seller-backed：只回付款指引，不到账）。
 
 ## 2.B.2 商家变更暂存（change `merchant-write-lane`）
 
-- 两类写动作：`price`（零售价）与 `listing`（商品上下架）；**先 stage、人工 apply**。
+- 三类写动作：`price`（零售价）、`listing`（商品上下架）、`content`（商品标题/详情/规格/
+  变体/图片）；**先 stage、人工 apply**。
 - stage 只写 `data_dir/merchant-changes-<tenant>.json`，不碰线上；
-  apply 调既有确认车道（`add_rule→confirm_rule` / `set_lifecycle→confirm_request`）。
+  apply 调既有确认车道（`add_rule→confirm_rule` / `set_lifecycle→confirm_request` /
+  `update_entity→confirm_request`）。
+- `content` 白名单字段：`name/description/specs/variants/images`；`images` 仅 `http(s)://`
+  或站内 `/` 开头（change `merchant-product-content-lane`）。
 - 库存/促销/campaign 没有暂存车道：调用方如实返回 `ChangeNotApplicable` 语义。
 
 ## 2.D 店面资料与装修（change `merchant-storefront-theming`）

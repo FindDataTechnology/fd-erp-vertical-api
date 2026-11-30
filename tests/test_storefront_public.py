@@ -1040,3 +1040,36 @@ def test_coupon_amount_capped_and_max_uses(shop):
     assert float(d["amount_total"]) == 94.0
     # 次数用尽
     assert _order(client, "A5").status_code >= 400
+
+
+# ==== merchant-product-content-lane ====
+
+
+def test_content_change_stage_apply(shop):
+    client, *_ = shop
+    body = {"kind": "content", "items": [{
+        "product_code": "SKU-001", "name": "新标题", "description": "新详情",
+        "specs": {"净含量": "550ml"},
+        "variants": [{"id": "case", "label": "整箱", "price": "56"}],
+        "images": ["https://x.example/a.png", "/shop/svg/b.svg"]}]}
+    # 暂存不改线上
+    r = client.post(f"/shop/{TENANT}/merchant/changes", headers=MERCHANT_H, json=body)
+    assert r.status_code == 201, r.text
+    cid = r.json()["data"]["id"]
+    assert client.get(f"/shop/{TENANT}/products/SKU-001").json()["data"]["title"] == "零售可售商品"
+    # 应用后生效
+    ap = client.post(f"/shop/{TENANT}/merchant/changes/{cid}/apply", headers=MERCHANT_H)
+    assert ap.json()["data"]["status"] == "applied", ap.text
+    card = client.get(f"/shop/{TENANT}/products/SKU-001").json()["data"]
+    assert card["title"] == "新标题" and card["description"] == "新详情"
+    assert card["specs"] == {"净含量": "550ml"}
+    assert [v["id"] for v in card["variants"]] == ["case"]
+    assert card["images"][0] == "https://x.example/a.png"
+
+
+def test_content_change_rejects_bad_image(shop):
+    client, *_ = shop
+    r = client.post(f"/shop/{TENANT}/merchant/changes", headers=MERCHANT_H, json={
+        "kind": "content", "items": [{"product_code": "SKU-001",
+                                      "images": ["javascript:alert(1)"]}]})
+    assert r.status_code >= 400, r.text
