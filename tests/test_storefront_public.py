@@ -1644,3 +1644,22 @@ def test_refund_state(shop):
                 json={"amount": "69", "proofRef": "R2"})
     got = client.get(f"/shop/{TENANT}/orders/{ref}").json()["data"]
     assert got["refund_state"] == "refunded"
+
+
+# ==== storefront-daily-digest ====
+
+
+def test_daily_digest_summary():
+    import sys
+    sys.path.insert(0, "scripts")
+    from storefront_daily_digest import summarize
+    orders = [
+        {"ordered_at": "2026-12-01", "amount_total": "100", "currency": "CNY",
+         "payment_state": "received", "status": "confirmed"},
+        {"ordered_at": "2026-12-01", "amount_total": "50", "currency": "CNY",
+         "payment_state": "awaiting_payment", "status": "pending"},
+        {"ordered_at": "2026-11-30", "amount_total": "999", "currency": "CNY",
+         "payment_state": "received", "status": "confirmed"},
+    ]
+    msg = summarize("acme", orders, [{"code": "A"}], [{"product": "A", "qty": 2}], "2026-12-01")
+    assert "订单 2 笔" in msg and "150" in msg and "低库存 1" in msg and "今日无订单" not in msg
