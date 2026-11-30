@@ -52,6 +52,13 @@
 - 下单行可带 `variantId`：变体价覆盖零售层（缺价回落基础价）；订单回执与查单含
   `stock_status=verified|unverified`（默认 `unverified`，零售单无仓库映射不硬拦）。
 
+### 1.2 优惠券（change `storefront-coupons`）
+
+- 下单可带 `couponCode`（一张券）：服务端校验存在/启用/期内/未超次数，并按小计校验
+  `min_total`、计算折扣；`amount_total = subtotal − discount`。非法/过期/未达门槛/未知码 →
+  明确拒绝。成功用券计次并留痕在订单 `coupon`。到账/退款/发货沿用最终额。
+- 商家 `/merchant/coupons`（GET 列 / POST 建 / POST `{code}/active` 启停），同源校验结账。
+
 ## 2. 零售下单（匿名 / 商家）
 
 | 方法 | 路径 | 权限 | 身份 |
@@ -66,6 +73,9 @@
 | POST | `/shop/{tenant}/merchant/orders/{order_ref}/confirm` | 商家令牌 | 商家 |
 | POST | `/shop/{tenant}/merchant/orders/{order_ref}/shipment` | 商家令牌 | 商家 |
 | GET | `/shop/{tenant}/merchant/analytics` | 商家令牌 | 商家 |
+| GET | `/shop/{tenant}/merchant/coupons` | 商家令牌 | 商家 |
+| POST | `/shop/{tenant}/merchant/coupons` | 商家令牌 | 商家 |
+| POST | `/shop/{tenant}/merchant/coupons/{code}/active` | 商家令牌 | 商家 |
 | GET | `/shop/{tenant}/merchant/theme` | 商家令牌 | 商家 |
 | PUT | `/shop/{tenant}/merchant/theme` | 商家令牌 | 商家 |
 | DELETE | `/shop/{tenant}/merchant/theme` | 商家令牌 | 商家 |

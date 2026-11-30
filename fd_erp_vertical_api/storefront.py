@@ -29,6 +29,7 @@ from fastapi import FastAPI, Request, Response
 
 from fd_erp_vertical_templates.connectors.checkout import PayPalCheckout
 from fd_erp_vertical_templates.conversion_events import ConversionLog, ORDER_KIND
+from fd_erp_vertical_templates.coupons import CouponBook
 from fd_erp_vertical_templates.errors import TemplateError
 from fd_erp_vertical_templates.storefront_theme import (delete_theme_file,
                                                         parse_theme,
@@ -110,6 +111,8 @@ def register_storefront_face(app: FastAPI, settings: Settings,
 
     #: 转化事件档（change shop-v2）：匿名、无 cookie，只记短期会话号 + 事件类型。
     conversion = ConversionLog(settings.tenant_id, settings.data_dir)
+    #: 匿名优惠券库（change storefront-coupons）。
+    coupons = CouponBook(settings.tenant_id, settings.data_dir)
 
     def shop_context(tenant: str) -> Drivers:
         """公开面的「租户闸」：路径里的租户必须等于本进程绑定租户。
@@ -358,6 +361,14 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                 raise ApiError("INVALID_ARGUMENT",
                                f"X-ERP-Grant-Budget 须为数字：{grant_budget!r}") from exc
 
+        coupon_rule = None
+        coupon_code = str(body.get("couponCode") or body.get("coupon_code") or "").strip()
+        if coupon_code:
+            try:
+                coupon_rule = coupons.validate(coupon_code, today=_today())
+            except TemplateError as exc:
+                raise adapt_exception(exc) from exc
+
         try:
             out = d.orders.accept_prepaid_order(
                 [{"product_code": code, "qty": qty,
@@ -366,12 +377,18 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                  for code, qty, unit, variant in rows],
                 _today(), channel=channel, ship_to=ship_to,
                 requested_by=("agent" if grant_jti else "storefront"),
-                grant_jti=grant_jti, grant_budget=grant_budget)
+                grant_jti=grant_jti, grant_budget=grant_budget,
+                coupon_rule=coupon_rule)
         except TemplateError as exc:
             raise adapt_exception(exc) from exc
+        if coupon_rule:
+            coupons.consume(coupon_code)      # 成功后计次（同键重放在上方已回放，不重复计）
 
         result = {"order_ref": out["order_ref"], "status": out["status"],
                   "amount_total": out["amount_total"],
+                  "subtotal": out.get("subtotal"),
+                  "discount": out.get("discount", "0"),
+                  **({"coupon": out["coupon"]} if out.get("coupon") else {}),
                   "currency": out["currency"],
                   "settlement_mode": out["settlement_mode"],
                   "payment_state": out["payment_state"],
@@ -431,6 +448,9 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             "order_ref": order_ref,
             "status": ev.get("status"),
             "amount_total": payload.get("amount_total"),
+            "subtotal": payload.get("subtotal", payload.get("amount_total")),
+            "discount": payload.get("discount", "0"),
+            **({"coupon": payload["coupon"]} if payload.get("coupon") else {}),
             "currency": payload.get("currency"),
             "lines": payload.get("lines") or [],
             "payment_state": "received" if payments else "awaiting_payment",
@@ -568,6 +588,36 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         target = (day or _today())[:10]
         return ok_shell({"funnel": conversion.funnel(target),
                          "daily": conversion.daily(14)})
+
+    # ---- 优惠券管理（change storefront-coupons）----
+    @app.get("/shop/{tenant}/merchant/coupons")
+    async def shop_merchant_coupons_list(tenant: str, request: Request):
+        _require_merchant(request)
+        shop_context(tenant)
+        return ok_shell({"coupons": coupons.list()})
+
+    @app.post("/shop/{tenant}/merchant/coupons", status_code=201)
+    async def shop_merchant_coupons_create(tenant: str, body: dict[str, Any],
+                                           request: Request):
+        _require_merchant(request)
+        shop_context(tenant)
+        try:
+            rec = coupons.upsert(body if isinstance(body, dict) else {})
+        except TemplateError as exc:
+            raise adapt_exception(exc) from exc
+        return ok_shell(rec)
+
+    @app.post("/shop/{tenant}/merchant/coupons/{code}/active")
+    async def shop_merchant_coupons_active(tenant: str, code: str,
+                                           request: Request,
+                                           body: dict[str, Any] | None = None):
+        _require_merchant(request)
+        shop_context(tenant)
+        try:
+            rec = coupons.set_active(code, bool((body or {}).get("active")))
+        except TemplateError as exc:
+            raise adapt_exception(exc) from exc
+        return ok_shell(rec)
 
     # ---- 付款指引（change: close-the-storefront-loop D4）----
     # 投影租户清单的 `settlement`/`payee` 面向买家：收款去向本就该给买家看。

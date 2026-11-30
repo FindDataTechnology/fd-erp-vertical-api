@@ -988,3 +988,55 @@ def test_product_stock_null_and_sorted(shop):
     assert all(p.get("stock") is None for p in base)
     prices = [float(p["unit_price"]) for p in asc]
     assert prices == sorted(prices)
+
+
+# ==== storefront-coupons ====
+
+
+def _order(client, coupon=None):
+    body = {"lines": [{"productId": "SKU-001", "qty": 1}],
+            "shipTo": {"name": "买家", "phone": "13800000000", "address": "x"}}
+    if coupon:
+        body["couponCode"] = coupon
+    return client.post(f"/shop/{TENANT}/orders", json=body)
+
+
+def test_coupon_percent_discount_and_record(shop):
+    client, *_ = shop
+    r = client.post(f"/shop/{TENANT}/merchant/coupons", headers=MERCHANT_H,
+                    json={"code": "P10", "kind": "percent", "value": "10"})
+    assert r.status_code == 201, r.text
+    d = _order(client, "p10").json()["data"]          # 大小写不敏感
+    assert float(d["subtotal"]) == 99.0
+    assert float(d["discount"]) == 9.9
+    assert float(d["amount_total"]) == 89.1
+    assert d["coupon"]["code"] == "P10"
+    # 不带券不变
+    plain = _order(client).json()["data"]
+    assert float(plain["amount_total"]) == 99.0 and plain["discount"] == "0"
+
+
+def test_coupon_rejections(shop):
+    client, *_ = shop
+    # 未知码
+    assert _order(client, "NOPE").status_code >= 400
+    # 未达门槛
+    client.post(f"/shop/{TENANT}/merchant/coupons", headers=MERCHANT_H,
+                json={"code": "BIG", "kind": "amount", "value": "5", "min_total": "1000"})
+    assert _order(client, "BIG").status_code >= 400
+    # 停用
+    client.post(f"/shop/{TENANT}/merchant/coupons", headers=MERCHANT_H,
+                json={"code": "OFF", "kind": "amount", "value": "5"})
+    client.post(f"/shop/{TENANT}/merchant/coupons/OFF/active", headers=MERCHANT_H,
+                json={"active": False})
+    assert _order(client, "OFF").status_code >= 400
+
+
+def test_coupon_amount_capped_and_max_uses(shop):
+    client, *_ = shop
+    client.post(f"/shop/{TENANT}/merchant/coupons", headers=MERCHANT_H,
+                json={"code": "A5", "kind": "amount", "value": "5", "max_uses": 1})
+    d = _order(client, "A5").json()["data"]
+    assert float(d["amount_total"]) == 94.0
+    # 次数用尽
+    assert _order(client, "A5").status_code >= 400

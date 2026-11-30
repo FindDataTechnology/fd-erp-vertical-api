@@ -68,6 +68,8 @@ SHOP_PATHS: dict[str, str] = {
     "/shop/{tenant}/assets/{name}": "商品图片（匿名；租户数据目录 shop-assets 下的文件）",
     "/shop/{tenant}/events": "转化事件上报（匿名、无 cookie：短期会话号 + 事件类型）",
     "/shop/{tenant}/merchant/analytics": "商家转化漏斗（要商家身份，由真实事件派生）",
+    "/shop/{tenant}/merchant/coupons": "商家优惠券列表/创建（要商家身份）",
+    "/shop/{tenant}/merchant/coupons/{code}/active": "商家优惠券启停（要商家身份）",
     "/shop/{tenant}/merchant/orders/{order_ref}/shipment": "商家登记发货（要商家身份；只记承运商+运单号）",
     # ACP（change acp-checkout-surface）：外部 AI 买家建会话/查会话/complete；匿名族。
     "/shop/{tenant}/acp/checkout_sessions": "ACP 建结账会话（匿名；服务端取价建预付单）",
