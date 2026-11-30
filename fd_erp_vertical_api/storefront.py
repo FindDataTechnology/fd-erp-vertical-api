@@ -941,6 +941,14 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         shop_context(tenant)
         return ok_shell({"stock": stock.all()})
 
+    @app.get("/shop/{tenant}/merchant/stock/history")
+    async def shop_merchant_stock_history(tenant: str, request: Request,
+                                           code: str | None = None,
+                                           limit: int = 50):
+        _require_merchant(request)
+        shop_context(tenant)
+        return ok_shell({"history": stock.history(code=code, limit=limit)})
+
     @app.put("/shop/{tenant}/merchant/stock")
     async def shop_merchant_stock_put(tenant: str, body: dict[str, Any],
                                       request: Request):

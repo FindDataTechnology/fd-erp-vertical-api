@@ -1763,3 +1763,17 @@ def test_order_timeline(shop):
     assert ship["tracking_no"] == "SF-T"
     blob = json.dumps(got["timeline"], ensure_ascii=False)
     assert "grant_jti" not in blob and "budget" not in blob
+
+
+# ==== storefront-audit-and-export ====
+
+
+def test_stock_history(shop):
+    client, *_ = shop
+    _set_stock(client, [{"code": "SKU-001", "qty": 5}])
+    ref = _order(client).json()["data"]["order_ref"]
+    client.post(f"/shop/{TENANT}/orders/{ref}/cancel")
+    hist = client.get(f"/shop/{TENANT}/merchant/stock/history?code=SKU-001",
+                      headers=MERCHANT_H).json()["data"]["history"]
+    kinds = [h["kind"] for h in hist]
+    assert "set" in kinds and "reserve" in kinds and "release" in kinds

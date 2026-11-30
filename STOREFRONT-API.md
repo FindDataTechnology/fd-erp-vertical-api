@@ -72,6 +72,8 @@
   商家订单 `GET /merchant/orders?q=` 可按单号/收货人/电话过滤。
 - 评价审核（change `storefront-order-ops`）：新评价待审，公开只计已通过；商家批准/驳回/删除。
   订单导出 `GET /merchant/orders.csv?start&end&status`（text/csv）。
+- 库存历史（change `storefront-audit-and-export`）：`GET /merchant/stock/history?code=&limit=` 返回 set/reserve/release 记录；
+  控制台展示最近变更并可导出商品 CSV。
 - 订单时间线（change `storefront-order-timeline`）：订单读面 `timeline`（白名单字段、最近30条），
   店面显示买家可见进度，控制台显示含操作人的审计时间线。
 - 券/满减使用（change `storefront-ops-insights`）：reports 增 `coupons`/`promos` 近30天次数；
