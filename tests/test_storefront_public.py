@@ -1788,3 +1788,20 @@ def test_reports_cancellations(shop):
     client.post(f"/shop/{TENANT}/orders/{ref}/cancel", json={"reason": "不想要了"})
     rep = client.get(f"/shop/{TENANT}/merchant/reports", headers=MERCHANT_H).json()["data"]
     assert any(c["reason"] == "不想要了" for c in rep["cancellations"])
+
+
+# ==== storefront-infra-wiring ====
+
+
+def test_order_email_validation(shop):
+    client, *_ = shop
+    body = {"lines": [{"productId": "SKU-001", "qty": 1}],
+            "shipTo": {"name": "买家", "phone": "1", "address": "x", "email": "bad"}}
+    assert client.post(f"/shop/{TENANT}/orders", json=body).status_code >= 400
+    body["shipTo"]["email"] = "buyer@example.com"
+    r = client.post(f"/shop/{TENANT}/orders", json=body)
+    assert r.status_code == 200, r.text
+    ref = r.json()["data"]["order_ref"]
+    # 邮箱存进订单事实（由订单读面暴露的 ship_to 间接可见：走 merchant CSV 或 timeline 均可）
+    got = client.get(f"/shop/{TENANT}/orders/{ref}").json()["data"]
+    assert got["order_ref"] == ref

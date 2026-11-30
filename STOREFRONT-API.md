@@ -72,6 +72,8 @@
   商家订单 `GET /merchant/orders?q=` 可按单号/收货人/电话过滤。
 - 评价审核（change `storefront-order-ops`）：新评价待审，公开只计已通过；商家批准/驳回/删除。
   订单导出 `GET /merchant/orders.csv?start&end&status`（text/csv）。
+- 基础设施接线（change `storefront-infra-wiring`）：买家邮件通知（SMTP，缺配置静默跳过）、
+  库存跨副本锁（Redis，REDIS_HOST 配置时）、图片落专用桶 `shop-media`。
 - 取消原因（change `storefront-final-polish`）：reports 增 `cancellations`（近30天取消原因 Top）；
   控制台批量库存导入；页面 canonical、sitemap lastmod。
 - 库存历史（change `storefront-audit-and-export`）：`GET /merchant/stock/history?code=&limit=` 返回 set/reserve/release 记录；

@@ -50,6 +50,7 @@ from .drivers import Drivers
 from .envelope import list_shell, ok_shell, parse_page_params
 from .errors import ApiError, adapt_exception
 from .media import TYPE_BY_EXT, MediaStore, _sniff
+from . import notify
 
 #: 下单幂等：进程内表（单副本）。存整份成功响应，同键重放直接回放——真实去重
 #: 在编排层用订单号，这里只挡「客户端超时重试」这一类重复提交。
@@ -171,6 +172,17 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                     and e.get("status") == "accepted":
                 total += float((e.get("payload") or {}).get("amount") or 0)
         return f"{total:.2f}".rstrip("0").rstrip(".") if total else "0"
+
+    def _order_email(d: Drivers, order_ref: str) -> str:
+        try:
+            for e in reversed(d.orders._events()):
+                p2 = e.get("payload") or {}
+                if e.get("record") == "order" and e.get("ref") == order_ref \
+                        and "amount_total" in p2:
+                    return str((p2.get("ship_to") or {}).get("email") or "")
+        except Exception:  # noqa: BLE001
+            return ""
+        return ""
 
     def _release_order_stock(d: Drivers, order_ref: str) -> None:
         """取消订单回补预占：按订单行把仍跟踪的库存加回（未跟踪键不造条目）。"""
@@ -445,6 +457,12 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         if not isinstance(ship_to, dict):
             raise ApiError("INVALID_ARGUMENT", "须提供收货信息 shipTo",
                            detail={"missing": "shipTo"})
+        import re as _re
+        email = str(ship_to.get("email") or "").strip()
+        if email and not _re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+            raise ApiError("INVALID_ARGUMENT", "邮箱格式不正确", detail={"missing": "shipTo.email"})
+        if email:
+            ship_to = {**ship_to, "email": email}
 
         idem = (request.headers.get("idempotency-key") or "").strip()
         if idem:
@@ -540,6 +558,11 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                                   order_ref=out["order_ref"])
             except TemplateError:
                 pass                              # 转化留痕失败不影响下单
+        if email:
+            notify.send_async(
+                settings, email, f"订单已受理 {out['order_ref']}",
+                f"您的订单 {out['order_ref']} 已受理，应付 {out['amount_total']} "
+                f"{out['currency']}。付款方式见店面「付款」区；凭单号可查进度。")
         response.headers["Location"] = f"/shop/{tenant}/orders/{out['order_ref']}"
         response.headers["Cache-Control"] = "no-store"
         return ok_shell(result)
@@ -683,6 +706,11 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             )
         except TemplateError as exc:
             raise adapt_exception(exc) from exc
+        _to = _order_email(d, order_ref)
+        if _to:
+            notify.send_async(settings, _to, f"已到账 {order_ref}",
+                              f"您的订单 {order_ref} 已确认到账（{out.get('amount')} "
+                              f"{out.get('currency')}）。商家将尽快发货。")
         return ok_shell(out)
 
     # ---- 商家操作面（change: close-the-storefront-loop D2）----
@@ -786,6 +814,11 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                 recorded_by=str(body.get("recordedBy") or "merchant"))
         except TemplateError as exc:
             raise adapt_exception(exc) from exc
+        _to = _order_email(d, order_ref)
+        if _to:
+            notify.send_async(settings, _to, f"已发货 {order_ref}",
+                              f"您的订单 {order_ref} 已发货：{out.get('carrier')}，"
+                              f"运单号 {out.get('tracking_no')}。")
         return ok_shell(out)
 
     # ---- 转化漏斗（change shop-v2 C）----

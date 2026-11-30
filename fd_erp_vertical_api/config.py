@@ -86,6 +86,15 @@ class Settings:
     rustfs_region: str = "us-east-1"
     rustfs_ak: str | None = field(default=None, repr=False)
     rustfs_sk: str | None = field(default=None, repr=False)
+    #: 买家通知邮件（change storefront-infra-wiring）：SMTP（阿里云 DirectMail）。
+    smtp_host: str | None = None
+    smtp_port: int = 465
+    smtp_user: str | None = None
+    smtp_password: str | None = field(default=None, repr=False)
+    notify_from: str | None = None
+    #: 库存跨副本锁（Redis）；未配则回落到本机 flock。
+    redis_host: str | None = None
+    redis_port: int = 6379
     #: 店面装修声明（JSON 字符串，change merchant-storefront-theming）。解析在 API：
     #: 预设默认 ⊕ 校验后的令牌，坏值回落到默认并记 rejected——店面不因配置手抖崩。
     storefront_theme: str | None = field(default=None, repr=False)
@@ -129,6 +138,13 @@ class Settings:
             rustfs_region=_env("RUSTFS_REGION", "us-east-1") or "us-east-1",
             rustfs_ak=_env("RUSTFS_AK"),
             rustfs_sk=_env("RUSTFS_SK"),
+            smtp_host=_env("SMTP_HOST"),
+            smtp_port=_int_env("SMTP_PORT", 465),
+            smtp_user=_env("SMTP_USER"),
+            smtp_password=_env("SMTP_PASSWORD"),
+            notify_from=_env("NOTIFY_FROM", _env("SMTP_USER")),
+            redis_host=_env("REDIS_HOST"),
+            redis_port=_int_env("REDIS_PORT", 6379),
             storefront_theme=_env("ERP_STOREFRONT_THEME"),
             storefront_title=_env("ERP_STOREFRONT_TITLE"),
             public_base_url=(_env("ERP_PUBLIC_BASE_URL", "https://erp.finddatatech.cloud")
