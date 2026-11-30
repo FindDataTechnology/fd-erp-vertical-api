@@ -72,6 +72,8 @@
   商家订单 `GET /merchant/orders?q=` 可按单号/收货人/电话过滤。
 - 评价审核（change `storefront-order-ops`）：新评价待审，公开只计已通过；商家批准/驳回/删除。
   订单导出 `GET /merchant/orders.csv?start&end&status`（text/csv）。
+- 券/满减使用（change `storefront-ops-insights`）：reports 增 `coupons`/`promos` 近30天次数；
+  变体 `stock=0` 店面禁用并标售罄。
 - 报表（change `storefront-insights-and-favorites`）：`/merchant/reports` 返回近 30 天热销与低库存；
   `/products?sort=sales` 按销量降序；店面支持本机收藏。
 - 营业开关/公告（change `storefront-store-controls`）：`storefront-profile` 增 `open/announcement`；

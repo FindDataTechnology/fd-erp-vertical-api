@@ -1715,3 +1715,29 @@ def test_event_source_and_report(shop):
     srcs = {x["src"]: x["views"] for x in rep["sources"]}
     assert srcs.get("example.com") == 1
     assert srcs.get("direct") == 1
+
+
+# ==== storefront-ops-insights ====
+
+
+def test_reports_coupon_promo_usage(shop):
+    client, *_ = shop
+    client.post(f"/shop/{TENANT}/merchant/coupons", headers=MERCHANT_H,
+                json={"code": "INS10", "kind": "percent", "value": "10"})
+    client.post(f"/shop/{TENANT}/merchant/promos", headers=MERCHANT_H,
+                json={"threshold": "50", "reduce": "5"})
+    _order(client, "INS10")
+    rep = client.get(f"/shop/{TENANT}/merchant/reports", headers=MERCHANT_H).json()["data"]
+    assert any(c["code"] == "INS10" and c["count"] >= 1 for c in rep["coupons"])
+    assert rep["promos"] and rep["promos"][0]["count"] >= 1
+
+
+def test_variant_stock_exposed(shop):
+    client, master, _p, _s = shop
+    snap = master.find_by_code("product", "SKU-001")
+    master.confirm_request(master.update_entity(
+        snap["entity_id"], {"variants": [{"id": "v1", "label": "款1", "price": "88"}]})["request_id"])
+    _set_stock(client, [{"code": "SKU-001", "variant_id": "v1", "qty": 0}])
+    card = client.get(f"/shop/{TENANT}/products/SKU-001").json()["data"]
+    v = card["variants"][0]
+    assert v["id"] == "v1" and v["stock"] == 0

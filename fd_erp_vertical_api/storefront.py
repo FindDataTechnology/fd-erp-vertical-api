@@ -1112,8 +1112,33 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         sales = _sales_by_product(d)
         top = sorted(sales.values(), key=lambda x: x["qty"], reverse=True)[:10]
         low = [{"code": k, "qty": v} for k, v in stock.all().items() if v <= 5]
+        # 券/满减使用统计（近30天，取消单不计）
+        from datetime import date as _d, timedelta as _td
+        cutoff = (_d.today() - _td(days=30)).isoformat()
+        evs = d.orders._events()
+        cancelled = {e.get("ref") for e in evs
+                     if e.get("record") == "order" and e.get("status") == "cancelled"}
+        coupons: dict[str, int] = {}
+        promos_use: dict[str, int] = {}
+        for e in evs:
+            if e.get("record") != "order" or e.get("ref") in cancelled:
+                continue
+            p2 = e.get("payload") or {}
+            day = str(p2.get("day") or "")
+            if day and day < cutoff:
+                continue
+            cp = p2.get("coupon") or {}
+            if cp.get("code"):
+                coupons[cp["code"]] = coupons.get(cp["code"], 0) + 1
+            pr = p2.get("promo") or {}
+            if pr.get("id"):
+                promos_use[pr["id"]] = promos_use.get(pr["id"], 0) + 1
         return ok_shell({"days": 30, "top_products": top, "low_stock": low,
-                         "sources": conversion.sources(30)})
+                         "sources": conversion.sources(30),
+                         "coupons": [{"code": k, "count": v} for k, v in
+                                     sorted(coupons.items(), key=lambda x: -x[1])],
+                         "promos": [{"id": k, "count": v} for k, v in
+                                    sorted(promos_use.items(), key=lambda x: -x[1])]})
 
     # ---- 订单找回与店铺评分（change storefront-recovery-and-rating）----
     @app.post("/shop/{tenant}/orders/lookup")
