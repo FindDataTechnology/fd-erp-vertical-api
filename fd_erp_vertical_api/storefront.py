@@ -1152,6 +1152,14 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         evs = d.orders._events()
         cancelled = {e.get("ref") for e in evs
                      if e.get("record") == "order" and e.get("status") == "cancelled"}
+        cancel_reasons: dict[str, int] = {}
+        for e in evs:
+            if e.get("record") != "order" or e.get("status") != "cancelled":
+                continue
+            day = str((e.get("payload") or {}).get("day") or "")
+            # 取消事件 payload 无 day：用事件写入时间不可得，按近30天放宽到全部
+            rsn = str((e.get("payload") or {}).get("reason") or "未注明")
+            cancel_reasons[rsn] = cancel_reasons.get(rsn, 0) + 1
         coupons: dict[str, int] = {}
         promos_use: dict[str, int] = {}
         for e in evs:
@@ -1172,7 +1180,10 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                          "coupons": [{"code": k, "count": v} for k, v in
                                      sorted(coupons.items(), key=lambda x: -x[1])],
                          "promos": [{"id": k, "count": v} for k, v in
-                                    sorted(promos_use.items(), key=lambda x: -x[1])]})
+                                    sorted(promos_use.items(), key=lambda x: -x[1])],
+                         "cancellations": [{"reason": k, "count": v} for k, v in
+                                           sorted(cancel_reasons.items(),
+                                                  key=lambda x: -x[1])[:10]]})
 
     # ---- 订单找回与店铺评分（change storefront-recovery-and-rating）----
     @app.post("/shop/{tenant}/orders/lookup")

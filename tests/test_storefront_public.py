@@ -1777,3 +1777,14 @@ def test_stock_history(shop):
                       headers=MERCHANT_H).json()["data"]["history"]
     kinds = [h["kind"] for h in hist]
     assert "set" in kinds and "reserve" in kinds and "release" in kinds
+
+
+# ==== storefront-final-polish ====
+
+
+def test_reports_cancellations(shop):
+    client, *_ = shop
+    ref = _order(client).json()["data"]["order_ref"]
+    client.post(f"/shop/{TENANT}/orders/{ref}/cancel", json={"reason": "不想要了"})
+    rep = client.get(f"/shop/{TENANT}/merchant/reports", headers=MERCHANT_H).json()["data"]
+    assert any(c["reason"] == "不想要了" for c in rep["cancellations"])
