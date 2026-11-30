@@ -72,6 +72,8 @@ SHOP_PATHS: dict[str, str] = {
     "/shop/{tenant}/events": "转化事件上报（匿名、无 cookie：短期会话号 + 事件类型）",
     "/shop/{tenant}/media/{name}": "商品图片代理读取（匿名；从对象存储取流，不暴露 RustFS）",
     "/shop/{tenant}/promotions": "公开满减提示（匿名只读）",
+    "/shop/{tenant}/rating": "店铺评分（已通过评价聚合，匿名）",
+    "/shop/{tenant}/orders/lookup": "买家订单找回（手机号+收货人，限流，最小字段）",
     "/shop/{tenant}/products/{product_id}/reviews": "商品评价读取/提交（匿名）",
     "/shop/{tenant}/merchant/analytics": "商家转化漏斗（要商家身份，由真实事件派生）",
     "/shop/{tenant}/merchant/coupons": "商家优惠券列表/创建（要商家身份）",

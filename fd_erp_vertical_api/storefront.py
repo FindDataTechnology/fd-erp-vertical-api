@@ -1083,6 +1083,63 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         low = [{"code": k, "qty": v} for k, v in stock.all().items() if v <= 5]
         return ok_shell({"days": 30, "top_products": top, "low_stock": low})
 
+    # ---- 订单找回与店铺评分（change storefront-recovery-and-rating）----
+    @app.post("/shop/{tenant}/orders/lookup")
+    async def shop_order_lookup(tenant: str, body: dict[str, Any], request: Request):
+        """买家凭手机号+收货人找回近 90 天订单（最小字段，限流）。"""
+        _rate_check(request.client.host if request.client else "unknown")
+        d = shop_context(tenant)
+        b = body if isinstance(body, dict) else {}
+        phone = str(b.get("phone") or "").strip()
+        name = str(b.get("name") or "").strip()
+        if not phone or not name:
+            raise ApiError("INVALID_ARGUMENT", "须提供手机号与收货人",
+                           detail={"missing": "phone/name"})
+        from datetime import date as _d, timedelta as _td
+        cutoff = (_d.today() - _td(days=90)).isoformat()
+        events = d.orders._events()
+        paid = {e.get("order_ref") for e in events
+                if e.get("record") == "payment_received" and e.get("status") == "accepted"}
+        cancelled = {e.get("ref") for e in events
+                     if e.get("record") == "order" and e.get("status") == "cancelled"}
+        full: dict[str, dict[str, Any]] = {}
+        latest_status: dict[str, str] = {}
+        for e in events:
+            if e.get("record") != "order":
+                continue
+            ref = e.get("ref")
+            latest_status[ref] = e.get("status")
+            p2 = e.get("payload") or {}
+            if "amount_total" in p2:
+                full[ref] = p2
+        out = []
+        for ref, p2 in full.items():
+            ship = p2.get("ship_to") or {}
+            if str(ship.get("phone") or "").strip() != phone:
+                continue
+            if str(ship.get("name") or "").strip() != name:
+                continue
+            day = str(p2.get("day") or "")
+            if day and day < cutoff:
+                continue
+            out.append({"order_ref": ref, "ordered_at": day,
+                        "status": "cancelled" if ref in cancelled else latest_status.get(ref),
+                        "payment_state": "received" if ref in paid else "awaiting_payment",
+                        "amount_total": p2.get("amount_total"),
+                        "currency": p2.get("currency")})
+        out.sort(key=lambda x: str(x.get("ordered_at") or ""), reverse=True)
+        return ok_shell({"orders": out[:20], "truncated": len(out) > 20})
+
+    @app.get("/shop/{tenant}/rating")
+    async def shop_rating(tenant: str, request: Request):
+        _rate_check(request.client.host if request.client else "unknown")
+        shop_context(tenant)
+        rows = reviews.list(None, status="approved")
+        if not rows:
+            return ok_shell({"avg": None, "count": 0})
+        avg = round(sum(int(r.get("rating") or 0) for r in rows) / len(rows), 2)
+        return ok_shell({"avg": avg, "count": len(rows)})
+
     # ---- 付款指引（change: close-the-storefront-loop D4）----
     # 投影租户清单的 `settlement`/`payee` 面向买家：收款去向本就该给买家看。
     # 未声明 ⇒ 如实 NOT_WIRED（不造默认收款账户，也不假装可在线支付）。

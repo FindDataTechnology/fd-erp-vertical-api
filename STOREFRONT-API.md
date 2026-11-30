@@ -32,6 +32,7 @@
 | GET | `/shop/{tenant}/media/{name}` | 无（上传图片代理读取，不暴露 RustFS） | 匿名 |
 | POST | `/shop/{tenant}/events` | 无（转化事件：短期会话号，无 cookie） | 匿名 |
 | GET | `/shop/{tenant}/promotions` | 无（公开只读：当前满减提示） | 匿名 |
+| GET | `/shop/{tenant}/rating` | 无（店铺评分：已通过评价聚合） | 匿名 |
 | GET | `/shop/{tenant}/products/{product_id}/reviews` | 无（公开只读：评价与评分） | 匿名 |
 | GET | `/.well-known/acp.json` | 无（ACP 发现文档，域级） | 匿名 |
 
@@ -94,6 +95,7 @@
 | POST | `/shop/{tenant}/orders` | 无（预付单不占信用） | 匿名 |
 | POST | `/shop/{tenant}/products/{product_id}/reviews` | 无（匿名提交，待审，限流） | 匿名 |
 | GET | `/shop/{tenant}/orders/{order_ref}` | 无（凭不透明单号） | 匿名 |
+| POST | `/shop/{tenant}/orders/lookup` | 无（手机号+收货人找回，限流，最小字段） | 匿名 |
 | POST | `/shop/{tenant}/orders/{order_ref}/cancel` | 无（凭不透明单号，仅未付款，幂等） | 匿名 |
 | POST | `/shop/{tenant}/orders/{order_ref}/receipt` | 无（已发货才可，幂等） | 匿名 |
 | POST | `/shop/{tenant}/orders/{order_ref}/return` | 无（已到账才可，幂等，需原因） | 匿名 |

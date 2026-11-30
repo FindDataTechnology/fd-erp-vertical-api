@@ -1511,3 +1511,29 @@ def test_review_multi_images(shop):
     bad = client.post(f"/shop/{TENANT}/products/SKU-001/reviews",
                       json={"rating": 5, "images": ["https://a", "https://b", "https://c", "https://d"]})
     assert bad.status_code >= 400
+
+
+# ==== storefront-recovery-and-rating ====
+
+
+def test_order_lookup(shop):
+    client, *_ = shop
+    import fd_erp_vertical_api.storefront as _sf
+    _sf._RATE_BUCKETS.clear()
+    ref = _order(client).json()["data"]["order_ref"]
+    ok = client.post(f"/shop/{TENANT}/orders/lookup",
+                     json={"phone": "13800000000", "name": "买家"}).json()["data"]
+    assert ref in [o["order_ref"] for o in ok["orders"]]
+    assert "address" not in (ok["orders"][0] if ok["orders"] else {})
+    bad = client.post(f"/shop/{TENANT}/orders/lookup",
+                      json={"phone": "13800000000", "name": "别人"}).json()["data"]
+    assert bad["orders"] == []
+
+
+def test_shop_rating(shop):
+    client, *_ = shop
+    rid = client.post(f"/shop/{TENANT}/products/SKU-001/reviews",
+                      json={"rating": 4}).json()["data"]["id"]
+    client.post(f"/shop/{TENANT}/merchant/reviews/{rid}/approve", headers=MERCHANT_H)
+    r = client.get(f"/shop/{TENANT}/rating").json()["data"]
+    assert r["count"] >= 1 and r["avg"] is not None
