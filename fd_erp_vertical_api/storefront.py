@@ -571,6 +571,15 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                    if e.get("record") == "return_requested"
                    and e.get("order_ref") == order_ref
                    and e.get("status") == "pending"]
+        decisions = [e for e in d.orders._events()
+                     if e.get("record") == "return_decision"
+                     and e.get("order_ref") == order_ref]
+        decided = decisions[-1] if decisions else None
+        _rr = None
+        if decided:
+            _rr = (decided.get("payload") or {}).get("reason")
+        elif returns:
+            _rr = (returns[-1].get("payload") or {}).get("reason")
         return ok_shell({
             "order_ref": order_ref,
             "status": ev.get("status"),
@@ -593,9 +602,9 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             "fulfillment_state": ("received" if receipts else
                                   ("shipped" if ship else "pending")),
             "receipt_state": "received" if receipts else ("shipped" if ship else "pending"),
-            "return_state": "requested" if returns else "none",
-            **({"return_reason": (returns[-1].get("payload") or {}).get("reason")}
-               if returns else {}),
+            "return_state": (decided.get("status") if decided
+                             else ("requested" if returns else "none")),
+            **({"return_reason": _rr} if _rr else {}),
         })
 
     @app.post("/shop/{tenant}/orders/{order_ref}/payment")
@@ -844,6 +853,20 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             raise adapt_exception(exc) from exc
         return ok_shell(out)
 
+    @app.post("/shop/{tenant}/merchant/orders/{order_ref}/return/decide")
+    async def shop_merchant_return_decide(tenant: str, order_ref: str,
+                                          body: dict[str, Any], request: Request):
+        _require_merchant(request)
+        d = shop_context(tenant)
+        b = body if isinstance(body, dict) else {}
+        try:
+            out = d.orders.decide_return(
+                order_ref, str(b.get("decision") or ""),
+                str(b.get("reason") or ""), decided_by=str(b.get("decidedBy") or "merchant"))
+        except TemplateError as exc:
+            raise adapt_exception(exc) from exc
+        return ok_shell(out)
+
     # ---- 库存（change merchant-managed-stock）----
     @app.get("/shop/{tenant}/merchant/stock")
     async def shop_merchant_stock_get(tenant: str, request: Request):
@@ -920,7 +943,8 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         if not isinstance(body, dict):
             raise ApiError("INVALID_ARGUMENT", "须为 JSON 对象")
         try:
-            rec = reviews.add(product_id, body.get("rating"), body.get("text") or "")
+            rec = reviews.add(product_id, body.get("rating"), body.get("text") or "",
+                             image=body.get("image") or "")
         except TemplateError as exc:
             raise adapt_exception(exc) from exc
         return ok_shell(rec)

@@ -1417,3 +1417,37 @@ def test_shop_hours_is_open(tmp_path):
     assert sp.is_open(wed10) is False
     sp.set(open=True, hours=None)
     assert sp.is_open(wed10) is True
+
+
+# ==== storefront-return-loop ====
+
+
+def test_return_decision(shop):
+    client, *_ = shop
+    d = _order(client).json()["data"]
+    ref = d["order_ref"]
+    client.post(f"/shop/{TENANT}/merchant/orders/{ref}/payment", headers=MERCHANT_H,
+                json={"amount": d["amount_total"], "proofRef": "P"})
+    client.post(f"/shop/{TENANT}/orders/{ref}/return", json={"reason": "不合适"})
+    r = client.post(f"/shop/{TENANT}/merchant/orders/{ref}/return/decide",
+                    headers=MERCHANT_H, json={"decision": "approved", "reason": "同意"})
+    assert r.json()["data"]["state"] == "approved", r.text
+    got = client.get(f"/shop/{TENANT}/orders/{ref}").json()["data"]
+    assert got["return_state"] == "approved" and got["return_reason"] == "同意"
+    r2 = client.post(f"/shop/{TENANT}/merchant/orders/{ref}/return/decide",
+                     headers=MERCHANT_H, json={"decision": "rejected"})
+    assert r2.json()["data"]["duplicate"] is True
+    # 非法决定
+    bad = client.post(f"/shop/{TENANT}/merchant/orders/{ref}/return/decide",
+                      headers=MERCHANT_H, json={"decision": "maybe"})
+    assert bad.status_code >= 400
+
+
+def test_review_image_validation(shop):
+    client, *_ = shop
+    ok = client.post(f"/shop/{TENANT}/products/SKU-001/reviews",
+                     json={"rating": 5, "image": "https://x/y.png"})
+    assert ok.status_code == 201
+    bad = client.post(f"/shop/{TENANT}/products/SKU-001/reviews",
+                      json={"rating": 5, "image": "javascript:alert(1)"})
+    assert bad.status_code >= 400
