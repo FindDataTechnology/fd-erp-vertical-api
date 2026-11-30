@@ -1573,3 +1573,29 @@ def test_low_stock_message_format():
     from storefront_low_stock_alert import format_message
     msg = format_message("acme", [{"code": "SKU-1", "qty": 2}], 5)
     assert "acme" in msg and "SKU-1(2)" in msg
+
+
+# ==== storefront-shipping-fee ====
+
+
+def test_shipping_fee_added_and_free_over(shop):
+    client, *_ = shop
+    client.put(f"/shop/{TENANT}/merchant/profile", headers=MERCHANT_H,
+               json={"shipping_fee": "8", "free_shipping_over": "100"})
+    # SKU-001=99 未达 100 → 收 8
+    d1 = _order(client).json()["data"]
+    assert float(d1["shipping_fee"]) == 8.0 and float(d1["amount_total"]) == 107.0
+    # 两件 198 达门槛 → 免运费
+    body = {"lines": [{"productId": "SKU-001", "qty": 2}],
+            "shipTo": {"name": "买家", "phone": "1", "address": "x"}}
+    d2 = client.post(f"/shop/{TENANT}/orders", json=body).json()["data"]
+    assert float(d2["shipping_fee"]) == 0.0 and float(d2["amount_total"]) == 198.0
+    # 查单回显 shipping_fee
+    got = client.get(f"/shop/{TENANT}/orders/{d1['order_ref']}").json()["data"]
+    assert float(got["shipping_fee"]) == 8.0
+
+
+def test_shipping_default_zero(shop):
+    client, *_ = shop
+    d = _order(client).json()["data"]
+    assert float(d["shipping_fee"]) == 0.0 and float(d["amount_total"]) == 99.0

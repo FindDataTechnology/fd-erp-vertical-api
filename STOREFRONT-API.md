@@ -54,6 +54,8 @@
   `{id,label,price,sellable}`；`sellable` = 有变体价或基础零售价可售。
 - `stock`：能取到可用量给数值，取不到给 `null`（**不装 0**）；缺 `stock` 不影响可售。
 - `description_html`：服务端安全渲染的富文本（前端直接替换，不在 JS 重建 Markdown）。
+- 运费（change `storefront-shipping-fee`）：`PUT /merchant/profile` 可带 `shipping_fee/free_shipping_over`；
+  下单应付 = 小计 − 满减 − 券 + 运费（满额免），订单记 `shipping_fee`。
 - 店铺政策（change `storefront-shop-policies`）：`PUT /merchant/profile` 可带 `about/shipping_policy/returns_policy`（≤2000）；
   `storefront-profile` 返回三者；发布时生成 pages/about|shipping|returns 页并进 sitemap。
 - 营业时段（change `storefront-business-hours`）：`PUT /merchant/profile` 可带 `hours:{days,start,end}`；

@@ -496,6 +496,8 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                 promo_rules=promos.active(_today()),
                 stock_reservation=reservation["reserved"],
                 buyer_note=str(body.get("note") or "").strip() or None,
+                shipping_rule={"fee": profile_book.get().get("shipping_fee") or "0",
+                               "free_over": profile_book.get().get("free_shipping_over")},
                 stock_status=("verified" if reservation["tracked"] else "unverified"))
         except TemplateError as exc:
             stock.release(reservation["reserved"])   # 下单失败回滚预占
@@ -507,6 +509,7 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                   "amount_total": out["amount_total"],
                   "subtotal": out.get("subtotal"),
                   "discount": out.get("discount", "0"),
+                  "shipping_fee": out.get("shipping_fee", "0"),
                   **({"coupon": out["coupon"]} if out.get("coupon") else {}),
                   **({"promo": out["promo"]} if out.get("promo") else {}),
                   "currency": out["currency"],
@@ -586,6 +589,7 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             "amount_total": payload.get("amount_total"),
             "subtotal": payload.get("subtotal", payload.get("amount_total")),
             "discount": payload.get("discount", "0"),
+            "shipping_fee": payload.get("shipping_fee", "0"),
             **({"coupon": payload["coupon"]} if payload.get("coupon") else {}),
             **({"promo": payload["promo"]} if payload.get("promo") else {}),
             "currency": payload.get("currency"),
@@ -1069,7 +1073,8 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             out = profile_book.set(
                 open=body.get("open"), announcement=body.get("announcement"),
                 hours=body.get("hours"),
-                **{k: body[k] for k in ("about", "shipping_policy", "returns_policy")
+                **{k: body[k] for k in ("about", "shipping_policy", "returns_policy",
+                                        "shipping_fee", "free_shipping_over")
                    if k in body})
         except TemplateError as exc:
             raise adapt_exception(exc) from exc
@@ -1218,6 +1223,8 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             "about": profile_book.get().get("about") or "",
             "shipping_policy": profile_book.get().get("shipping_policy") or "",
             "returns_policy": profile_book.get().get("returns_policy") or "",
+            "shipping_fee": profile_book.get().get("shipping_fee") or "0",
+            "free_shipping_over": profile_book.get().get("free_shipping_over"),
         })
 
     # ---- 商家装修读写（change merchant-storefront-console D3）----
