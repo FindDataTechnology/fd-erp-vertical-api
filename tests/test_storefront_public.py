@@ -1274,3 +1274,33 @@ def test_public_promotions(shop):
                 json={"threshold": "100", "reduce": "10"})
     got = client.get(f"/shop/{TENANT}/promotions").json()["data"]["promos"]
     assert got and got[0]["reduce"] == "10"
+
+
+# ==== storefront-store-controls ====
+
+
+def test_store_closed_blocks_order(shop):
+    client, *_ = shop
+    assert client.put(f"/shop/{TENANT}/merchant/profile", headers=MERCHANT_H,
+                      json={"open": False}).status_code == 200
+    body = {"lines": [{"productId": "SKU-001", "qty": 1}],
+            "shipTo": {"name": "买家", "phone": "1", "address": "x"}}
+    r = client.post(f"/shop/{TENANT}/orders", json=body)
+    assert r.status_code >= 400, r.text
+    # 重新营业后可下单
+    client.put(f"/shop/{TENANT}/merchant/profile", headers=MERCHANT_H, json={"open": True})
+    assert client.post(f"/shop/{TENANT}/orders", json=body).status_code == 200
+
+
+def test_announcement_public_and_buyer_note(shop):
+    client, *_ = shop
+    client.put(f"/shop/{TENANT}/merchant/profile", headers=MERCHANT_H,
+               json={"announcement": "本周六休息"})
+    prof = client.get(f"/shop/{TENANT}/storefront-profile").json()["data"]
+    assert prof["open"] is True and prof["announcement"] == "本周六休息"
+    body = {"lines": [{"productId": "SKU-001", "qty": 1}],
+            "shipTo": {"name": "买家", "phone": "1", "address": "x"},
+            "note": "放门口"}
+    ref = client.post(f"/shop/{TENANT}/orders", json=body).json()["data"]["order_ref"]
+    got = client.get(f"/shop/{TENANT}/orders/{ref}").json()["data"]
+    assert got["buyer_note"] == "放门口"

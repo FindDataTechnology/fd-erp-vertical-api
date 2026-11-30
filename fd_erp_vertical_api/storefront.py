@@ -35,6 +35,7 @@ from fd_erp_vertical_templates.errors import TemplateError
 from fd_erp_vertical_templates.richtext import render as render_rich
 from fd_erp_vertical_templates.promotions import PromoBook
 from fd_erp_vertical_templates.reviews import ReviewBook
+from fd_erp_vertical_templates.shop_profile import ShopProfile
 from fd_erp_vertical_templates.stock import StockStore
 from fd_erp_vertical_templates.storefront_theme import (delete_theme_file,
                                                         parse_theme,
@@ -127,6 +128,8 @@ def register_storefront_face(app: FastAPI, settings: Settings,
     promos = PromoBook(settings.tenant_id, settings.data_dir)
     #: 商品评价（change storefront-social-proof）。
     reviews = ReviewBook(settings.tenant_id, settings.data_dir)
+    #: 营业开关/公告（change storefront-store-controls）。
+    profile_book = ShopProfile(settings.tenant_id, settings.data_dir)
 
     def shop_context(tenant: str) -> Drivers:
         """公开面的「租户闸」：路径里的租户必须等于本进程绑定租户。
@@ -414,6 +417,8 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                 raise ApiError("INVALID_ARGUMENT",
                                f"X-ERP-Grant-Budget 须为数字：{grant_budget!r}") from exc
 
+        if not profile_book.get().get("open", True):
+            raise ApiError("WORKFLOW_STATE", "本店暂停接单", detail={"open": False})
         coupon_rule = None
         coupon_code = str(body.get("couponCode") or body.get("coupon_code") or "").strip()
         if coupon_code:
@@ -447,6 +452,7 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                 coupon_rule=coupon_rule,
                 promo_rules=promos.active(_today()),
                 stock_reservation=reservation["reserved"],
+                buyer_note=str(body.get("note") or "").strip() or None,
                 stock_status=("verified" if reservation["tracked"] else "unverified"))
         except TemplateError as exc:
             stock.release(reservation["reserved"])   # 下单失败回滚预占
@@ -529,6 +535,7 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             "stock_status": payload.get("stock_status") or "unverified",
             "refunded_total": _refunded_total(d.orders._events(), order_ref),
             "shipped_to": {"name": (payload.get("ship_to") or {}).get("name")},
+            **({"buyer_note": payload["buyer_note"]} if payload.get("buyer_note") else {}),
             "shipment": ({"carrier": ship.get("carrier"),
                           "tracking_no": ship.get("tracking_no"),
                           "shipped_at": ship.get("shipped_at")}
@@ -852,6 +859,26 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         shop_context(tenant)
         return ok_shell({"deleted": reviews.delete(review_id)})
 
+    # ---- 营业开关/公告（change storefront-store-controls）----
+    @app.get("/shop/{tenant}/merchant/profile")
+    async def shop_merchant_profile_get(tenant: str, request: Request):
+        _require_merchant(request)
+        shop_context(tenant)
+        return ok_shell(profile_book.get())
+
+    @app.put("/shop/{tenant}/merchant/profile")
+    async def shop_merchant_profile_put(tenant: str, body: dict[str, Any],
+                                        request: Request):
+        _require_merchant(request)
+        shop_context(tenant)
+        body = body if isinstance(body, dict) else {}
+        try:
+            out = profile_book.set(open=body.get("open"),
+                                   announcement=body.get("announcement"))
+        except TemplateError as exc:
+            raise adapt_exception(exc) from exc
+        return ok_shell(out)
+
     # ---- 付款指引（change: close-the-storefront-loop D4）----
     # 投影租户清单的 `settlement`/`payee` 面向买家：收款去向本就该给买家看。
     # 未声明 ⇒ 如实 NOT_WIRED（不造默认收款账户，也不假装可在线支付）。
@@ -922,6 +949,7 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             "shop_title": (settings.storefront_title or "").strip() or None,
             "payment": _payment_payload(),
             "theme": _resolved_theme(),
+            **profile_book.get(),
         })
 
     # ---- 商家装修读写（change merchant-storefront-console D3）----
