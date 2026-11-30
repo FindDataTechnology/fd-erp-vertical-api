@@ -1482,3 +1482,32 @@ def test_select_stale_unpaid():
         {"order_ref": "SO-PAID", "status": "confirmed", "payment_state": "received", "ordered_at": old},
     ]
     assert select_stale(orders, 24, now) == ["SO-OLD"]
+
+
+# ==== storefront-ops-polish ====
+
+
+def test_merchant_orders_q_filter(shop):
+    client, *_ = shop
+    ref = _order(client).json()["data"]["order_ref"]
+    # 按单号
+    r = client.get(f"/shop/{TENANT}/merchant/orders?q={ref}", headers=MERCHANT_H).json()
+    assert [x["order_ref"] for x in r["data"]] == [ref]
+    # 按电话（fixture 下单用 13800000000）
+    r2 = client.get(f"/shop/{TENANT}/merchant/orders?q=13800000000", headers=MERCHANT_H).json()
+    assert any(x["order_ref"] == ref for x in r2["data"])
+    # 不命中
+    r3 = client.get(f"/shop/{TENANT}/merchant/orders?q=zzz-no-hit", headers=MERCHANT_H).json()
+    assert r3["data"] == []
+
+
+def test_review_multi_images(shop):
+    client, *_ = shop
+    ok = client.post(f"/shop/{TENANT}/products/SKU-001/reviews",
+                     json={"rating": 5, "images": ["https://x/a.png", "/shop-api/x/b.png"]})
+    assert ok.status_code == 201
+    imgs = ok.json()["data"]["images"]
+    assert imgs == ["https://x/a.png", "/shop-api/x/b.png"]
+    bad = client.post(f"/shop/{TENANT}/products/SKU-001/reviews",
+                      json={"rating": 5, "images": ["https://a", "https://b", "https://c", "https://d"]})
+    assert bad.status_code >= 400

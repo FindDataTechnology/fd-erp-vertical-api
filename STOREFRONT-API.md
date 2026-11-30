@@ -57,6 +57,8 @@
   `storefront-profile` 的 `open` 为计算值（人工开启且在时段内）。
 - 买家完成（change `storefront-buyer-completion`）：已发货可确认收货、已到账可申请退货；
   `/products?sort=rating` 按均分降序（无评价在后）。
+- 多图评价（change `storefront-ops-polish`）：评价可带最多 3 张图；
+  商家订单 `GET /merchant/orders?q=` 可按单号/收货人/电话过滤。
 - 评价审核（change `storefront-order-ops`）：新评价待审，公开只计已通过；商家批准/驳回/删除。
   订单导出 `GET /merchant/orders.csv?start&end&status`（text/csv）。
 - 报表（change `storefront-insights-and-favorites`）：`/merchant/reports` 返回近 30 天热销与低库存；

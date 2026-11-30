@@ -637,7 +637,8 @@ def register_storefront_face(app: FastAPI, settings: Settings,
 
     @app.get("/shop/{tenant}/merchant/orders")
     async def shop_merchant_orders(tenant: str, request: Request,
-                                   offset: int = 0, limit: int = 100):
+                                   offset: int = 0, limit: int = 100,
+                                   q: str | None = None):
         """商家订单列表：只含本租户的零售预付单（跨店不可能——一进程一租户）。"""
         _require_merchant(request)
         d = shop_context(tenant)
@@ -662,7 +663,14 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             "payment_state": "received" if ref in paid else "awaiting_payment",
             "fulfillment_state": "handed_off" if ref in handoffs else "unfulfilled",
             "refunded_total": _refunded_total(events, ref),
+            "buyer": ((ev.get("payload") or {}).get("ship_to") or {}).get("name") or "",
+            "phone": ((ev.get("payload") or {}).get("ship_to") or {}).get("phone") or "",
         } for ref, ev in latest.items()]
+        needle = str(q or "").strip().lower()
+        if needle:
+            rows = [r for r in rows if needle in r["order_ref"].lower()
+                    or needle in str(r.get("buyer") or "").lower()
+                    or needle in str(r.get("phone") or "")]
         rows.sort(key=lambda r: str(r.get("ordered_at") or ""), reverse=True)
         return list_shell(rows, offset=offset, limit=limit)
 
@@ -944,7 +952,8 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             raise ApiError("INVALID_ARGUMENT", "须为 JSON 对象")
         try:
             rec = reviews.add(product_id, body.get("rating"), body.get("text") or "",
-                             image=body.get("image") or "")
+                             image=body.get("image") or "",
+                             images=body.get("images") if isinstance(body.get("images"), list) else None)
         except TemplateError as exc:
             raise adapt_exception(exc) from exc
         return ok_shell(rec)
