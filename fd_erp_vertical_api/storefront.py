@@ -32,6 +32,7 @@ from fd_erp_vertical_templates.connectors.checkout import PayPalCheckout
 from fd_erp_vertical_templates.conversion_events import ConversionLog, ORDER_KIND
 from fd_erp_vertical_templates.coupons import CouponBook
 from fd_erp_vertical_templates.errors import TemplateError
+from fd_erp_vertical_templates.richtext import render as render_rich
 from fd_erp_vertical_templates.storefront_theme import (delete_theme_file,
                                                         parse_theme,
                                                         read_theme_file,
@@ -206,6 +207,7 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             "category": payload.get("category"),
             "images": payload.get("images") or [],
             "description": payload.get("description") or "",
+            "description_html": render_rich(payload.get("description") or ""),
             "specs": payload.get("specs") or {},
             "variants": variants,
             # 库存信号（change retail-loop-hardening）：无库存源 → null，绝不装 0。
@@ -672,6 +674,21 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         return Response(content=data, media_type=ctype,
                         headers={"X-Content-Type-Options": "nosniff",
                                  "Cache-Control": "public, max-age=86400"})
+
+    # ---- 买家自助取消未付款单（change storefront-live-content-and-buyer-cancel）----
+    @app.post("/shop/{tenant}/orders/{order_ref}/cancel")
+    async def shop_buyer_cancel(tenant: str, order_ref: str, request: Request,
+                                body: dict[str, Any] | None = None):
+        """匿名凭单号取消未付款预付单；已到账/已确认拒绝；幂等。"""
+        _rate_check(request.client.host if request.client else "unknown")
+        d = shop_context(tenant)
+        reason = str((body or {}).get("reason") or "买家自助取消")[:200]
+        try:
+            out = d.orders.cancel_prepaid_order(order_ref, reason,
+                                                requested_by="storefront")
+        except TemplateError as exc:
+            raise adapt_exception(exc) from exc
+        return ok_shell(out)
 
     # ---- 付款指引（change: close-the-storefront-loop D4）----
     # 投影租户清单的 `settlement`/`payee` 面向买家：收款去向本就该给买家看。

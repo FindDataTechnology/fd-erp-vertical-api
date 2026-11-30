@@ -1118,3 +1118,36 @@ def test_content_moderation_and_reject_reason(shop):
                     json={"decidedBy": "reviewer", "reason": "标题不合规"})
     assert d.json()["data"]["status"] == "discarded"
     assert d.json()["data"]["reason"] == "标题不合规"
+
+
+# ==== storefront-live-content-and-buyer-cancel ====
+
+
+def test_description_html_present(shop):
+    client, master, _p, _s = shop
+    snap = master.find_by_code("product", "SKU-001")
+    master.confirm_request(master.update_entity(
+        snap["entity_id"], {"description": "**加厚** 见[源](https://x)"})["request_id"])
+    card = client.get(f"/shop/{TENANT}/products/SKU-001").json()["data"]
+    assert "<strong>加厚</strong>" in card["description_html"]
+    assert 'href="https://x"' in card["description_html"]
+
+
+def test_buyer_cancel_unpaid(shop):
+    client, *_ = shop
+    ref = _order(client).json()["data"]["order_ref"]
+    r = client.post(f"/shop/{TENANT}/orders/{ref}/cancel", json={"reason": "不想要了"})
+    assert r.status_code == 200 and r.json()["data"]["status"] == "cancelled", r.text
+    # 幂等
+    r2 = client.post(f"/shop/{TENANT}/orders/{ref}/cancel")
+    assert r2.json()["data"].get("duplicate") is True
+
+
+def test_buyer_cancel_paid_rejected(shop):
+    client, *_ = shop
+    d = _order(client).json()["data"]
+    ref = d["order_ref"]
+    client.post(f"/shop/{TENANT}/merchant/orders/{ref}/payment", headers=MERCHANT_H,
+                json={"amount": d["amount_total"], "proofRef": "P1"})
+    r = client.post(f"/shop/{TENANT}/orders/{ref}/cancel")
+    assert r.status_code >= 400, r.text

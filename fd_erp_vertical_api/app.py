@@ -63,6 +63,7 @@ SHOP_PATHS: dict[str, str] = {
     "/shop/{tenant}/products/{product_id}": "店面商品详情：匿名访客的公开读面",
     "/shop/{tenant}/orders": "零售下单：匿名访客提交预付单（不占信用）",
     "/shop/{tenant}/orders/{order_ref}": "零售订单查询：凭不透明单号读自己那一单",
+    "/shop/{tenant}/orders/{order_ref}/cancel": "买家自助取消未付款预付单（凭不透明单号，幂等）",
     "/shop/{tenant}/payment-instructions": "付款指引：投影租户声明的收款方式（匿名，买家付款前要读）",
     "/shop/{tenant}/storefront-profile": "店面资料：店名 + 付款指引 + 已解析装修主题（匿名；生成器唯一主题来源）",
     "/shop/{tenant}/assets/{name}": "商品图片（匿名；租户数据目录 shop-assets 下的文件）",

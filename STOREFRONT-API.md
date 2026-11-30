@@ -50,6 +50,7 @@
 - 商品项含富内容 `images/description/specs`，变体 `variants[]` 每项
   `{id,label,price,sellable}`；`sellable` = 有变体价或基础零售价可售。
 - `stock`：能取到可用量给数值，取不到给 `null`（**不装 0**）；缺 `stock` 不影响可售。
+- `description_html`：服务端安全渲染的富文本（前端直接替换，不在 JS 重建 Markdown）。
 - 下单行可带 `variantId`：变体价覆盖零售层（缺价回落基础价）；订单回执与查单含
   `stock_status=verified|unverified`（默认 `unverified`，零售单无仓库映射不硬拦）。
 
@@ -74,6 +75,7 @@
 |---|---|---|---|
 | POST | `/shop/{tenant}/orders` | 无（预付单不占信用） | 匿名 |
 | GET | `/shop/{tenant}/orders/{order_ref}` | 无（凭不透明单号） | 匿名 |
+| POST | `/shop/{tenant}/orders/{order_ref}/cancel` | 无（凭不透明单号，仅未付款，幂等） | 匿名 |
 | POST | `/shop/{tenant}/orders/{order_ref}/payment` | 无 grant（商家侧动作） | 商家 |
 | POST | `/shop/{tenant}/orders/{order_ref}/payment/paypal` | 无（凭不透明单号发起在线收款） | 匿名 |
 | POST | `/shop/{tenant}/orders/{order_ref}/payment/paypal/capture` | 无（凭不透明单号 + PayPal 批准回执） | 匿名 |
