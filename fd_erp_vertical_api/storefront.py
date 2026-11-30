@@ -223,40 +223,71 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             return ""
         return ""
 
+    def _reserve_stock(d: Drivers, items: list[tuple[str, Any, str]]) -> dict:
+        """统一预占（人工店面与 ACP 同口径）：展开套装组件后原子预占。"""
+        reserve_lines = []
+        for code, qty, variant in items:
+            try:
+                n = int(float(qty)) if qty not in (None, "") else 0
+            except (TypeError, ValueError):
+                n = 0
+            if n <= 0:
+                continue
+            reserve_lines.append({"product_code": code, "qty": n,
+                                  **({"variant_id": variant} if variant else {})})
+            snap = d.master.find_by_code("product", code)
+            for c in ((snap or {}).get("payload") or {}).get("components") or []:
+                try:
+                    cq = int(c.get("qty") or 0)
+                except (TypeError, ValueError):
+                    cq = 0
+                if c.get("product_code") and cq > 0:
+                    reserve_lines.append({"product_code": c["product_code"],
+                                          "qty": n * cq})
+        return stock.reserve(reserve_lines)
+
+    def _stock_released_path():
+        return Path(settings.data_dir) / f"stock-released-{settings.tenant_id}.json"
+
+    def _load_released() -> set[str]:
+        try:
+            body = json.loads(_stock_released_path().read_text(encoding="utf-8"))
+        except (FileNotFoundError, OSError, json.JSONDecodeError):
+            return set()
+        return {str(x) for x in (body.get("released") or [])}
+
+    def _save_released(refs: set[str]) -> None:
+        import os as _os
+        path = _stock_released_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = Path(str(path) + ".tmp")
+        tmp.write_text(json.dumps({"released": sorted(refs)}, ensure_ascii=False) + "\n",
+                       encoding="utf-8")
+        _os.replace(tmp, path)
+
     def _release_order_stock(d: Drivers, order_ref: str) -> None:
-        """取消订单回补预占：按订单行把仍跟踪的库存加回（未跟踪键不造条目）。"""
+        """取消订单回补预占：幂等；只释放真正预占过的键，绝不按订单行盲目重建。"""
+        released = _load_released()
+        if order_ref in released:
+            return
         try:
             ev = d.orders._latest(order_ref)
         except TemplateError:
             return
         payload = ev.get("payload") or {}
-        if not payload.get("lines"):
+        stored = payload.get("stock_reservation")
+        if not isinstance(stored, dict) or not stored:
             for e in reversed(d.orders._events()):
                 p2 = e.get("payload") or {}
                 if e.get("ref") == order_ref and e.get("record") == "order" \
-                        and p2.get("lines"):
-                    payload = p2
+                        and isinstance(p2.get("stock_reservation"), dict) \
+                        and p2.get("stock_reservation"):
+                    stored = p2["stock_reservation"]
                     break
-        stored = payload.get("stock_reservation")
         if isinstance(stored, dict) and stored:
             stock.release({str(k): int(v) for k, v in stored.items()})
-            return
-        rel: dict[str, int] = {}
-        for ln in payload.get("lines") or []:
-            code = ln.get("product") or ln.get("product_code")
-            if not code:
-                continue
-            try:
-                n = int(float(ln.get("qty") or 0))
-            except (TypeError, ValueError):
-                n = 0
-            if n <= 0:
-                continue
-            vid = (ln.get("variant") or {}).get("id") if isinstance(
-                ln.get("variant"), dict) else None
-            key = f"{code}::{vid}" if vid else str(code)
-            rel[key] = rel.get(key, 0) + n
-        stock.release(rel)
+        released.add(order_ref)     # 未预占（未跟踪）也标记，重试不再处理
+        _save_released(released)
 
     def _sales_by_product(d: Drivers, days: int = 30) -> dict[str, dict[str, Any]]:
         """近 days 天销量/金额（从订单事件聚合；取消单不计）。"""
@@ -266,8 +297,12 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         cancelled = {e.get("ref") for e in events
                      if e.get("record") == "order" and e.get("status") == "cancelled"}
         agg: dict[str, dict[str, Any]] = {}
+        latest: dict[str, dict[str, Any]] = {}
         for e in events:
-            if e.get("record") != "order" or e.get("ref") in cancelled:
+            if e.get("record") == "order":
+                latest[e.get("ref")] = e     # 后写覆盖：确认/修改取代提案，按单去重
+        for ref, e in latest.items():
+            if ref in cancelled:
                 continue
             p = e.get("payload") or {}
             day = str(p.get("day") or "")
@@ -492,6 +527,15 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                 for r in lines if isinstance(r, dict)]
         if any(not code for code, _q, _u, _v in rows):
             raise ApiError("INVALID_ARGUMENT", "订单行缺 productId")
+        for _code, _qty, _u, _v in rows:
+            try:
+                _fq = float(_qty)
+            except (TypeError, ValueError):
+                raise ApiError("INVALID_ARGUMENT", f"数量非法：{_qty!r}",
+                               detail={"productId": _code})
+            if _fq <= 0 or _fq != int(_fq):
+                raise ApiError("INVALID_ARGUMENT", "数量须为正整数",
+                               detail={"productId": _code})
         ship_to = body.get("shipTo")
         if not isinstance(ship_to, dict):
             raise ApiError("INVALID_ARGUMENT", "须提供收货信息 shipTo",
@@ -532,26 +576,9 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             except TemplateError as exc:
                 raise adapt_exception(exc) from exc
 
-        reserve_lines = []
-        for code, qty, _unit, variant in rows:
-            try:
-                n = int(float(qty)) if qty not in (None, "") else 0
-            except (TypeError, ValueError):
-                n = 0
-            if n > 0:
-                reserve_lines.append({"product_code": code, "qty": n,
-                                      **({"variant_id": variant} if variant else {})})
-                snap = d.master.find_by_code("product", code)
-                for c in ((snap or {}).get("payload") or {}).get("components") or []:
-                    try:
-                        cq = int(c.get("qty") or 0)
-                    except (TypeError, ValueError):
-                        cq = 0
-                    if c.get("product_code") and cq > 0:
-                        reserve_lines.append({"product_code": c["product_code"],
-                                              "qty": n * cq})
         try:
-            reservation = stock.reserve(reserve_lines)
+            reservation = _reserve_stock(
+                d, [(code, qty, variant) for code, qty, _unit, variant in rows])
         except TemplateError as exc:
             raise adapt_exception(exc) from exc
         try:
@@ -1257,18 +1284,29 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         evs = d.orders._events()
         cancelled = {e.get("ref") for e in evs
                      if e.get("record") == "order" and e.get("status") == "cancelled"}
+        latest: dict[str, dict[str, Any]] = {}
+        order_day: dict[str, str] = {}
+        for e in evs:
+            if e.get("record") != "order":
+                continue
+            ref = e.get("ref")
+            latest[ref] = e            # 后写覆盖：确认/修改取代提案，按单去重
+            d0 = str((e.get("payload") or {}).get("day") or "")
+            if d0:
+                order_day[ref] = d0
         cancel_reasons: dict[str, int] = {}
         for e in evs:
             if e.get("record") != "order" or e.get("status") != "cancelled":
                 continue
-            day = str((e.get("payload") or {}).get("day") or "")
-            # 取消事件 payload 无 day：用事件写入时间不可得，按近30天放宽到全部
+            day = order_day.get(e.get("ref")) or str((e.get("payload") or {}).get("day") or "")
+            if day and day < cutoff:
+                continue      # 取消原因限定近 30 天（按原订单日）
             rsn = str((e.get("payload") or {}).get("reason") or "未注明")
             cancel_reasons[rsn] = cancel_reasons.get(rsn, 0) + 1
         coupons: dict[str, int] = {}
         promos_use: dict[str, int] = {}
-        for e in evs:
-            if e.get("record") != "order" or e.get("ref") in cancelled:
+        for ref, e in latest.items():
+            if ref in cancelled:
                 continue
             p2 = e.get("payload") or {}
             day = str(p2.get("day") or "")
@@ -1683,11 +1721,23 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         channel = settings.retail_channel
         if not channel:
             raise ApiError("NOT_FOUND", "店面不存在")
+        if not profile_book.is_open():
+            raise ApiError("WORKFLOW_STATE", "本店暂停接单", detail={"open": False})
+        try:
+            reservation = _reserve_stock(
+                d, [(ln["product_code"], ln["qty"], "") for ln in lines])
+        except TemplateError as exc:
+            raise adapt_exception(exc) from exc
         try:
             out = d.orders.accept_prepaid_order(
                 lines, _today(), channel=channel, ship_to=ship_to,
-                requested_by="acp")
+                requested_by="acp",
+                stock_reservation=reservation["reserved"],
+                shipping_rule={"fee": profile_book.get().get("shipping_fee") or "0",
+                               "free_over": profile_book.get().get("free_shipping_over")},
+                stock_status=("verified" if reservation["tracked"] else "unverified"))
         except TemplateError as exc:
+            stock.release(reservation["reserved"])   # 下单失败回滚预占
             raise adapt_exception(exc) from exc
         view = _acp_session(d, out["order_ref"])
         if cart_id:
@@ -1746,6 +1796,7 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             d.orders.cancel_prepaid_order(session_id, reason, requested_by="acp")
         except TemplateError as exc:
             raise adapt_exception(exc) from exc
+        _release_order_stock(d, session_id)      # ACP 取消也回补预占（幂等）
         return ok_shell(_acp_session(d, session_id))
 
     @app.post("/shop/{tenant}/merchant/orders/{order_ref}/cancel")
@@ -2029,12 +2080,18 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                     d.orders.cancel_prepaid_order(
                         sid, str(args.get("reason") or "acp_cancel"),
                         requested_by="acp")
+                    _release_order_stock(d, sid)
                     view = _acp_session(d, sid)
                 else:
                     return _rpc_error(rid, -32602, f"unknown tool: {name}")
             except ApiError as exc:
                 return _rpc_result(rid, {"content": [
                     {"type": "text", "text": str(exc)}], "isError": True})
+            except TemplateError as exc:
+                # 编排层错误（如 WORKFLOW_STATE）应回 JSON-RPC 错误，不是 HTTP 500
+                return _rpc_result(rid, {"content": [
+                    {"type": "text", "text": str(getattr(exc, "message", exc))}],
+                    "isError": True})
             return _rpc_result(rid, {"content": [
                 {"type": "text", "text": json.dumps(view, ensure_ascii=False)}],
                 "structuredContent": view})

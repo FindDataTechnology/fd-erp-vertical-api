@@ -28,6 +28,15 @@ MERCHANT_H = {"X-ERP-Merchant-Token": MERCHANT_TOKEN,
 RETAIL_DAY = {"valid_from": "2026-01-01", "valid_to": "2099-12-31"}
 
 
+@pytest.fixture(autouse=True)
+def _reset_rate_limit():
+    """每个用例重置公开面限流桶（所有 TestClient 共用同一来源，跨用例累计会误触 429）。"""
+    from fd_erp_vertical_api import storefront as _sf
+    _sf._RATE_BUCKETS.clear()
+    yield
+    _sf._RATE_BUCKETS.clear()
+
+
 def _retail_rule(*, product="*", channel="*", price="99.00"):
     return {"layer": "retail",
             "scope": {"product_code": product, "channel_id": channel},
@@ -610,6 +619,59 @@ def test_acp_requires_buyer_contact(shop):
                           "buyer": {"name": "只留名"}})
     assert r.status_code == 400
     assert "buyer.phone" in r.json()["error"]["detail"]["missing"]
+
+
+# ---- storefront-stock-integrity ----
+
+def _stock_of(client, code):
+    return client.get(f"/shop/{TENANT}/merchant/stock", headers=MERCHANT_H).json()["data"]["stock"].get(code)
+
+
+def test_acp_reserves_and_releases_stock(shop):
+    client, *_ = shop
+    client.put(f"/shop/{TENANT}/merchant/stock",
+               json={"items": [{"code": "SKU-001", "qty": 5}]}, headers=MERCHANT_H)
+    assert _stock_of(client, "SKU-001") == 5
+    made = client.post(f"/shop/{TENANT}/acp/checkout_sessions",
+                       json={"line_items": [{"item_id": "SKU-001", "quantity": 2}],
+                             "buyer": {"name": "甲", "phone": "13800000001"}})
+    assert made.status_code == 201, made.text
+    ref = made.json()["data"]["id"]
+    assert _stock_of(client, "SKU-001") == 3            # ACP 也预占
+    can = client.post(f"/shop/{TENANT}/acp/checkout_sessions/{ref}/cancel")
+    assert can.status_code == 200, can.text
+    assert _stock_of(client, "SKU-001") == 5            # ACP 取消回补
+
+
+def test_fractional_qty_rejected(shop):
+    client, *_ = shop
+    for q in ("1.5", 2.9):
+        r = client.post(f"/shop/{TENANT}/orders",
+                        json={"lines": [{"productId": "SKU-001", "qty": q}],
+                              "shipTo": SHIP}, headers={})
+        assert r.status_code == 400, (q, r.status_code, r.text)
+
+
+def test_cancel_does_not_inflate_untracked_stock(shop):
+    client, *_ = shop
+    # 下单时 SKU-001 未跟踪 → 无预占
+    ref = _new_order(client)["order_ref"]
+    # 之后商家才设库存
+    client.put(f"/shop/{TENANT}/merchant/stock",
+               json={"items": [{"code": "SKU-001", "qty": 5}]}, headers=MERCHANT_H)
+    client.post(f"/shop/{TENANT}/orders/{ref}/cancel", headers={})
+    assert _stock_of(client, "SKU-001") == 5            # 不凭空加回
+
+
+def test_reports_count_order_once_after_confirm(shop):
+    client, *_ = shop
+    ref = _new_order(client)["order_ref"]
+    client.post(f"/shop/{TENANT}/orders/{ref}/payment",
+                json={"amount": "99", "proofRef": "r-1"}, headers=MERCHANT_H)
+    client.post(f"/shop/{TENANT}/merchant/orders/{ref}/confirm", headers=MERCHANT_H)
+    rep = client.get(f"/shop/{TENANT}/merchant/reports", headers=MERCHANT_H).json()["data"]
+    row = next((p for p in rep["top_products"] if p["product"] == "SKU-001"), None)
+    assert row is not None and row["qty"] == 1          # 确认不翻倍
 
 
 def test_acp_mcp_subset(shop):
