@@ -69,6 +69,8 @@ SHOP_PATHS: dict[str, str] = {
     "/shop/{tenant}/assets/{name}": "商品图片（匿名；租户数据目录 shop-assets 下的文件）",
     "/shop/{tenant}/events": "转化事件上报（匿名、无 cookie：短期会话号 + 事件类型）",
     "/shop/{tenant}/media/{name}": "商品图片代理读取（匿名；从对象存储取流，不暴露 RustFS）",
+    "/shop/{tenant}/promotions": "公开满减提示（匿名只读）",
+    "/shop/{tenant}/products/{product_id}/reviews": "商品评价读取/提交（匿名）",
     "/shop/{tenant}/merchant/analytics": "商家转化漏斗（要商家身份，由真实事件派生）",
     "/shop/{tenant}/merchant/coupons": "商家优惠券列表/创建（要商家身份）",
     "/shop/{tenant}/merchant/coupons/{code}/active": "商家优惠券启停（要商家身份）",
@@ -76,6 +78,8 @@ SHOP_PATHS: dict[str, str] = {
     "/shop/{tenant}/merchant/stock": "商家人工设定可售库存（要商家身份；下单原子预占）",
     "/shop/{tenant}/merchant/promos": "商家满减规则列表/创建（要商家身份）",
     "/shop/{tenant}/merchant/promos/{promo_id}/active": "商家满减启停（要商家身份）",
+    "/shop/{tenant}/merchant/reviews": "商家评价列表（要商家身份）",
+    "/shop/{tenant}/merchant/reviews/{review_id}": "商家删除评价（要商家身份）",
     "/shop/{tenant}/merchant/orders/{order_ref}/shipment": "商家登记发货（要商家身份；只记承运商+运单号）",
     # ACP（change acp-checkout-surface）：外部 AI 买家建会话/查会话/complete；匿名族。
     "/shop/{tenant}/acp/checkout_sessions": "ACP 建结账会话（匿名；服务端取价建预付单）",

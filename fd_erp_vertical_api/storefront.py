@@ -34,6 +34,7 @@ from fd_erp_vertical_templates.coupons import CouponBook
 from fd_erp_vertical_templates.errors import TemplateError
 from fd_erp_vertical_templates.richtext import render as render_rich
 from fd_erp_vertical_templates.promotions import PromoBook
+from fd_erp_vertical_templates.reviews import ReviewBook
 from fd_erp_vertical_templates.stock import StockStore
 from fd_erp_vertical_templates.storefront_theme import (delete_theme_file,
                                                         parse_theme,
@@ -124,6 +125,8 @@ def register_storefront_face(app: FastAPI, settings: Settings,
     stock = StockStore(settings.tenant_id, settings.data_dir)
     #: 自动满减（change storefront-ops-batch）。
     promos = PromoBook(settings.tenant_id, settings.data_dir)
+    #: 商品评价（change storefront-social-proof）。
+    reviews = ReviewBook(settings.tenant_id, settings.data_dir)
 
     def shop_context(tenant: str) -> Drivers:
         """公开面的「租户闸」：路径里的租户必须等于本进程绑定租户。
@@ -255,6 +258,7 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             "variants": variants,
             # 库存信号（change merchant-managed-stock）：商家跟踪则给真实可售数，否则 null。
             "stock": stock.get(code),
+            "rating": reviews.summary(code),
             "unit_price": price["unit_price"],
             "currency": price["currency"],
             "price_source": price["rule_chain"][0]["rate_source"],
@@ -804,6 +808,49 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         except TemplateError as exc:
             raise adapt_exception(exc) from exc
         return ok_shell(rec)
+
+    # ---- 评价与公开满减（change storefront-social-proof）----
+    @app.get("/shop/{tenant}/promotions")
+    async def shop_public_promotions(tenant: str, request: Request):
+        _rate_check(request.client.host if request.client else "unknown")
+        shop_context(tenant)
+        active = promos.active(_today())
+        return ok_shell({"promos": [{"id": p.get("id"),
+                                     "threshold": p.get("threshold"),
+                                     "reduce": p.get("reduce")} for p in active]})
+
+    @app.get("/shop/{tenant}/products/{product_id}/reviews")
+    async def shop_product_reviews(tenant: str, product_id: str, request: Request):
+        _rate_check(request.client.host if request.client else "unknown")
+        shop_context(tenant)
+        return ok_shell({"summary": reviews.summary(product_id),
+                         "items": reviews.list(product_id)})
+
+    @app.post("/shop/{tenant}/products/{product_id}/reviews", status_code=201)
+    async def shop_product_review_add(tenant: str, product_id: str,
+                                      body: dict[str, Any], request: Request):
+        _rate_check(request.client.host if request.client else "unknown")
+        shop_context(tenant)
+        if not isinstance(body, dict):
+            raise ApiError("INVALID_ARGUMENT", "须为 JSON 对象")
+        try:
+            rec = reviews.add(product_id, body.get("rating"), body.get("text") or "")
+        except TemplateError as exc:
+            raise adapt_exception(exc) from exc
+        return ok_shell(rec)
+
+    @app.get("/shop/{tenant}/merchant/reviews")
+    async def shop_merchant_reviews(tenant: str, request: Request,
+                                    product: str | None = None):
+        _require_merchant(request)
+        shop_context(tenant)
+        return ok_shell({"reviews": reviews.list(product)})
+
+    @app.delete("/shop/{tenant}/merchant/reviews/{review_id}")
+    async def shop_merchant_review_delete(tenant: str, review_id: str, request: Request):
+        _require_merchant(request)
+        shop_context(tenant)
+        return ok_shell({"deleted": reviews.delete(review_id)})
 
     # ---- 付款指引（change: close-the-storefront-loop D4）----
     # 投影租户清单的 `settlement`/`payee` 面向买家：收款去向本就该给买家看。

@@ -31,6 +31,8 @@
 | GET | `/shop/{tenant}/assets/{name}` | 无（商品图片，路径段内文件名） | 匿名 |
 | GET | `/shop/{tenant}/media/{name}` | 无（上传图片代理读取，不暴露 RustFS） | 匿名 |
 | POST | `/shop/{tenant}/events` | 无（转化事件：短期会话号，无 cookie） | 匿名 |
+| GET | `/shop/{tenant}/promotions` | 无（公开只读：当前满减提示） | 匿名 |
+| GET | `/shop/{tenant}/products/{product_id}/reviews` | 无（公开只读：评价与评分） | 匿名 |
 | GET | `/.well-known/acp.json` | 无（ACP 发现文档，域级） | 匿名 |
 
 ### 匿名理由与声明出处
@@ -78,6 +80,7 @@
 | 方法 | 路径 | 权限 | 身份 |
 |---|---|---|---|
 | POST | `/shop/{tenant}/orders` | 无（预付单不占信用） | 匿名 |
+| POST | `/shop/{tenant}/products/{product_id}/reviews` | 无（匿名提交评价，限流） | 匿名 |
 | GET | `/shop/{tenant}/orders/{order_ref}` | 无（凭不透明单号） | 匿名 |
 | POST | `/shop/{tenant}/orders/{order_ref}/cancel` | 无（凭不透明单号，仅未付款，幂等） | 匿名 |
 | POST | `/shop/{tenant}/orders/{order_ref}/payment` | 无 grant（商家侧动作） | 商家 |
@@ -98,6 +101,8 @@
 | GET | `/shop/{tenant}/merchant/promos` | 商家令牌 | 商家 |
 | POST | `/shop/{tenant}/merchant/promos` | 商家令牌 | 商家 |
 | POST | `/shop/{tenant}/merchant/promos/{promo_id}/active` | 商家令牌 | 商家 |
+| GET | `/shop/{tenant}/merchant/reviews` | 商家令牌 | 商家 |
+| DELETE | `/shop/{tenant}/merchant/reviews/{review_id}` | 商家令牌 | 商家 |
 | PUT | `/shop/{tenant}/merchant/stock` | 商家令牌 | 商家 |
 | DELETE | `/shop/{tenant}/merchant/theme` | 商家令牌 | 商家 |
 

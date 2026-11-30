@@ -1243,3 +1243,34 @@ def test_stock_reservation_stored_and_released(shop):
     assert client.get(f"/shop/{TENANT}/products/SKU-001").json()["data"]["stock"] == 3
     client.post(f"/shop/{TENANT}/orders/{ref}/cancel")
     assert client.get(f"/shop/{TENANT}/products/SKU-001").json()["data"]["stock"] == 5
+
+
+# ==== storefront-social-proof ====
+
+
+def test_review_add_and_summary(shop):
+    client, *_ = shop
+    r = client.post(f"/shop/{TENANT}/products/SKU-001/reviews",
+                    json={"rating": 5, "text": "很好"})
+    assert r.status_code == 201, r.text
+    client.post(f"/shop/{TENANT}/products/SKU-001/reviews", json={"rating": 3})
+    got = client.get(f"/shop/{TENANT}/products/SKU-001/reviews").json()["data"]
+    assert got["summary"] == {"avg": 4.0, "count": 2}
+    assert client.get(f"/shop/{TENANT}/products/SKU-001").json()["data"]["rating"]["count"] == 2
+
+
+def test_review_invalid_rating(shop):
+    client, *_ = shop
+    for bad in (0, 6, "x"):
+        r = client.post(f"/shop/{TENANT}/products/SKU-001/reviews", json={"rating": bad})
+        assert r.status_code >= 400, bad
+
+
+def test_public_promotions(shop):
+    client, *_ = shop
+    import fd_erp_vertical_api.storefront as _sf
+    _sf._RATE_BUCKETS.clear()
+    client.post(f"/shop/{TENANT}/merchant/promos", headers=MERCHANT_H,
+                json={"threshold": "100", "reduce": "10"})
+    got = client.get(f"/shop/{TENANT}/promotions").json()["data"]["promos"]
+    assert got and got[0]["reduce"] == "10"
