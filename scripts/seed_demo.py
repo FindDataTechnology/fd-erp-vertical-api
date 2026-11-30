@@ -44,6 +44,45 @@ PRODUCTS = [
     ("SKU-DEMO-002", "苏打水 380ml", "饮品", "3.20"),
     ("SKU-DEMO-003", "纸杯 200 只", "耗材", "18.00"),
 ]
+
+#: 商品内容（change shop-v2 A）：详情 + 规格 + 变体。图片用脚本生成的占位 SVG，
+#: 落在数据目录 shop-assets/<tenant>/，由 API `/shop/{tenant}/assets/{name}` 公开读。
+PRODUCT_CONTENT = {
+    "SKU-DEMO-001": {
+        "description": "取自深层岩泉，瓶身 550ml，整箱更划算。开盖即饮，冷藏风味更佳。",
+        "specs": {"净含量": "550ml", "水源": "天然矿泉水", "保质期": "18 个月"},
+        "variants": [{"id": "single", "label": "单瓶", "price": "2.50"},
+                     {"id": "case", "label": "整箱 24 瓶", "price": "56.00"}],
+    },
+    "SKU-DEMO-002": {
+        "description": "零糖苏打水，气泡细腻，佐餐解腻。",
+        "specs": {"净含量": "380ml", "口味": "原味", "保质期": "12 个月"},
+        "variants": [{"id": "single", "label": "单瓶", "price": "3.20"}],
+    },
+    "SKU-DEMO-003": {
+        "description": "加厚双层纸杯，200 只装，冷热皆宜。",
+        "specs": {"数量": "200 只/包", "材质": "食品级原纸", "容量": "250ml"},
+        "variants": [],
+    },
+}
+
+
+def _asset_svg(code: str, name: str) -> bytes:
+    """生成一张带商品名的占位主图（真实可访问的 SVG，不依赖外网）。"""
+    safe = (name or code).replace("&", "&amp;").replace("<", "&lt;")
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360">'
+            '<rect width="640" height="360" fill="#f0ead9"/>'
+            '<rect x="24" y="24" width="592" height="312" fill="none" '
+            'stroke="#8e2b24" stroke-width="2"/>'
+            f'<text x="320" y="190" font-size="40" text-anchor="middle" '
+            f'fill="#1f1a16" font-family="serif">{safe}</text></svg>').encode("utf-8")
+
+
+def _write_asset(data_dir: Path, tenant: str, code: str, name: str) -> str:
+    folder = data_dir / "shop-assets" / tenant
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{code}.svg").write_bytes(_asset_svg(code, name))
+    return f"/shop-api/shop/{tenant}/assets/{code}.svg"
 POOL = {"name": "演示授权池", "visibility": "authorized", "org_path": "/演示/华东"}
 CARRIER = "CARRIER-DEMO-001"
 SALES_REP = "platform-test@findmail.com"  # 与 erp-identity-bindings 里的会话账号一致
@@ -179,10 +218,22 @@ def main() -> int:
     supplier = _ensure_master(md, "supplier", SUPPLIER)
     codes = []
     for code, name, cat, price in PRODUCTS:
-        _ensure_master(md, "product", {
+        snap = _ensure_master(md, "product", {
             "code": code, "name": name, "category": cat, "base_price": price,
             "supplier_id": supplier["entity_id"], "units": _units()})
         codes.append(code)
+        content = PRODUCT_CONTENT.get(code)
+        if content:
+            img_url = _write_asset(settings.data_path(), settings.tenant_id, code, name)
+            have = snap["payload"] or {}
+            if not have.get("images") or have.get("description") != content["description"]:
+                req = md.update_entity(snap["entity_id"], {
+                    "images": [img_url],
+                    "description": content["description"],
+                    "specs": content["specs"],
+                    "variants": content["variants"]}, requested_by="seed")
+                md.confirm_request(req["request_id"], decided_by="seed-owner")
+                print(f"  ~ product    补内容（图+详情+规格+变体）：{code}")
     _ensure_pool(md, customer["entity_id"], codes)
 
     if not args.no_docs:

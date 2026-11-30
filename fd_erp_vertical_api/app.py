@@ -65,6 +65,10 @@ SHOP_PATHS: dict[str, str] = {
     "/shop/{tenant}/orders/{order_ref}": "零售订单查询：凭不透明单号读自己那一单",
     "/shop/{tenant}/payment-instructions": "付款指引：投影租户声明的收款方式（匿名，买家付款前要读）",
     "/shop/{tenant}/storefront-profile": "店面资料：店名 + 付款指引 + 已解析装修主题（匿名；生成器唯一主题来源）",
+    "/shop/{tenant}/assets/{name}": "商品图片（匿名；租户数据目录 shop-assets 下的文件）",
+    "/shop/{tenant}/events": "转化事件上报（匿名、无 cookie：短期会话号 + 事件类型）",
+    "/shop/{tenant}/merchant/analytics": "商家转化漏斗（要商家身份，由真实事件派生）",
+    "/shop/{tenant}/merchant/orders/{order_ref}/shipment": "商家登记发货（要商家身份；只记承运商+运单号）",
     # ACP（change acp-checkout-surface）：外部 AI 买家建会话/查会话/complete；匿名族。
     "/shop/{tenant}/acp/checkout_sessions": "ACP 建结账会话（匿名；服务端取价建预付单）",
     "/shop/{tenant}/acp/checkout_sessions/{session_id}": "ACP 查/改结账会话（改行仅未付款）",

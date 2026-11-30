@@ -875,3 +875,75 @@ def test_acp_carts_survive_restart(tmp_path):
     got = c2.get(f"/shop/{TENANT}/acp/carts/{cid}")
     assert got.status_code == 200, got.text
     assert got.json()["data"]["line_items"][0]["item_id"] == "SKU-R1"
+
+
+# ==== shop-v2：内容 / 转化 / 发货（change shop-v2-content-conversion-fulfillment）====
+
+
+def test_product_content_fields_surfaced(shop):
+    """商品富内容（图/详情/规格/变体）经读面透传；缺失时为空的形状。"""
+    client, master, _pricing, _settings = shop
+    snap = master.find_by_code("product", "SKU-001")
+    req = master.update_entity(snap["entity_id"], {
+        "images": ["/shop-api/shop/api_e2e/assets/SKU-001.svg"],
+        "description": "深层岩泉",
+        "specs": {"净含量": "550ml"},
+        "variants": [{"id": "case", "label": "整箱", "price": "56.00"}]})
+    master.confirm_request(req["request_id"])
+    card = _get(client, f"/shop/{TENANT}/products/SKU-001").json()["data"]
+    assert card["images"] == ["/shop-api/shop/api_e2e/assets/SKU-001.svg"]
+    assert card["description"] == "深层岩泉"
+    assert card["specs"] == {"净含量": "550ml"}
+    assert card["variants"][0]["id"] == "case"
+
+
+def test_event_asset_and_funnel(shop):
+    """事件匿名上报 → 漏斗按会话去重；资产可读且挡路径上跳。"""
+    client, _m, _p, settings = shop
+    sess = "sess-uuid-1"
+    for kind in ("page_view", "product_view", "cart_add", "checkout_start"):
+        r = client.post(f"/shop/{TENANT}/events",
+                        json={"kind": kind, "session": sess, "productId": "SKU-001"})
+        assert r.status_code == 202, r.text
+    # 资产
+    folder = settings.data_path() / "shop-assets" / TENANT
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "SKU-001.svg").write_bytes(b"<svg/>")
+    assert client.get(f"/shop/{TENANT}/assets/SKU-001.svg").status_code == 200
+    assert client.get(f"/shop/{TENANT}/assets/..%2f..%2fsecret").status_code in (401, 404)
+    # 漏斗（商家令牌）
+    r = client.get(f"/shop/{TENANT}/merchant/analytics", headers=MERCHANT_H)
+    assert r.status_code == 200, r.text
+    f = r.json()["data"]["funnel"]
+    assert f["counts"]["page_view"] == 1 and f["counts"]["checkout_start"] == 1
+    assert f["has_data"] is True
+
+
+def test_record_shipment_requires_confirmed(shop):
+    """未确认不可发货；到账→确认→发货后买家查单见运单号；同单重复发货幂等。"""
+    client, *_ = shop
+    order = client.post(f"/shop/{TENANT}/orders", json={
+        "lines": [{"productId": "SKU-001", "qty": 1}],
+        "shipTo": {"name": "买家", "phone": "13800000000", "address": "某地"}}).json()["data"]
+    ref = order["order_ref"]
+    # 未确认：发货被拒
+    bad = client.post(f"/shop/{TENANT}/merchant/orders/{ref}/shipment",
+                      headers=MERCHANT_H, json={"carrier": "顺丰", "trackingNo": "SF1"})
+    assert bad.status_code >= 400
+    # 到账 + 确认
+    amt = order["amount_total"]
+    p = client.post(f"/shop/{TENANT}/merchant/orders/{ref}/payment",
+                    headers=MERCHANT_H, json={"amount": amt, "proofRef": "BNK-1"})
+    assert p.json()["data"]["received"] is True, p.text
+    c = client.post(f"/shop/{TENANT}/merchant/orders/{ref}/confirm", headers=MERCHANT_H)
+    assert c.json()["data"]["status"] == "confirmed", c.text
+    # 发货
+    s = client.post(f"/shop/{TENANT}/merchant/orders/{ref}/shipment",
+                    headers=MERCHANT_H, json={"carrier": "顺丰", "trackingNo": "SF1"})
+    assert s.json()["data"]["shipped"] is True, s.text
+    s2 = client.post(f"/shop/{TENANT}/merchant/orders/{ref}/shipment",
+                     headers=MERCHANT_H, json={"carrier": "顺丰", "trackingNo": "SF1"})
+    assert s2.json()["data"]["duplicate"] is True
+    got = client.get(f"/shop/{TENANT}/orders/{ref}").json()["data"]
+    assert got["shipment"]["tracking_no"] == "SF1"
+    assert got["fulfillment_state"] == "shipped"

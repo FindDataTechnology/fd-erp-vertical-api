@@ -74,6 +74,11 @@ class Settings:
     #: D4）。两者都缺 ⇒ 付款指引如实 NOT_WIRED，不造默认收款账户。
     storefront_settlement: str | None = None
     storefront_payee: str | None = None
+    #: 收款方式（change shop-v2 B）：aggregate|static_qr|manual；缺省按 manual。
+    #: static_qr 另需 `storefront_payment_qr` 指向收款码图 URL。聚合支付的真实发起
+    #: 不在本进程（需商户号签约），这里只声明与呈现，不伪造在线支付。
+    storefront_payment: str | None = None
+    storefront_payment_qr: str | None = None
     #: 店面装修声明（JSON 字符串，change merchant-storefront-theming）。解析在 API：
     #: 预设默认 ⊕ 校验后的令牌，坏值回落到默认并记 rejected——店面不因配置手抖崩。
     storefront_theme: str | None = field(default=None, repr=False)
@@ -110,6 +115,8 @@ class Settings:
             merchant_token=_env("ERP_MERCHANT_TOKEN"),
             storefront_settlement=_env("ERP_STOREFRONT_SETTLEMENT"),
             storefront_payee=_env("ERP_STOREFRONT_PAYEE"),
+            storefront_payment=_env("ERP_STOREFRONT_PAYMENT"),
+            storefront_payment_qr=_env("ERP_STOREFRONT_PAYMENT_QR"),
             storefront_theme=_env("ERP_STOREFRONT_THEME"),
             storefront_title=_env("ERP_STOREFRONT_TITLE"),
             public_base_url=(_env("ERP_PUBLIC_BASE_URL", "https://erp.finddatatech.cloud")

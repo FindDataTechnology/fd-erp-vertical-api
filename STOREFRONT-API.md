@@ -28,6 +28,8 @@
 | GET | `/shop/{tenant}/products/{product_id}` | 无（公开读面） | 匿名 |
 | GET | `/shop/{tenant}/payment-instructions` | 无（公开读面：买家付款前要读） | 匿名 |
 | GET | `/shop/{tenant}/storefront-profile` | 无（公开读面：店面装修的唯一来源） | 匿名 |
+| GET | `/shop/{tenant}/assets/{name}` | 无（商品图片，路径段内文件名） | 匿名 |
+| POST | `/shop/{tenant}/events` | 无（转化事件：短期会话号，无 cookie） | 匿名 |
 | GET | `/.well-known/acp.json` | 无（ACP 发现文档，域级） | 匿名 |
 
 ### 匿名理由与声明出处
@@ -52,6 +54,8 @@
 | GET | `/shop/{tenant}/merchant/orders` | 商家令牌 | 商家 |
 | POST | `/shop/{tenant}/merchant/orders/{order_ref}/payment` | 商家令牌 | 商家 |
 | POST | `/shop/{tenant}/merchant/orders/{order_ref}/confirm` | 商家令牌 | 商家 |
+| POST | `/shop/{tenant}/merchant/orders/{order_ref}/shipment` | 商家令牌 | 商家 |
+| GET | `/shop/{tenant}/merchant/analytics` | 商家令牌 | 商家 |
 | GET | `/shop/{tenant}/merchant/theme` | 商家令牌 | 商家 |
 | PUT | `/shop/{tenant}/merchant/theme` | 商家令牌 | 商家 |
 | DELETE | `/shop/{tenant}/merchant/theme` | 商家令牌 | 商家 |

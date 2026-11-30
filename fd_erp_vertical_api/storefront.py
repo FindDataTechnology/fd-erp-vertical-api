@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import mimetypes
 import uuid
 from pathlib import Path
 from datetime import date
@@ -27,6 +28,7 @@ from typing import Any
 from fastapi import FastAPI, Request, Response
 
 from fd_erp_vertical_templates.connectors.checkout import PayPalCheckout
+from fd_erp_vertical_templates.conversion_events import ConversionLog, ORDER_KIND
 from fd_erp_vertical_templates.errors import TemplateError
 from fd_erp_vertical_templates.storefront_theme import (delete_theme_file,
                                                         parse_theme,
@@ -105,6 +107,9 @@ def _rate_check(client_host: str) -> None:
 def register_storefront_face(app: FastAPI, settings: Settings,
                              drivers: Drivers) -> None:
     """注册 `/shop/{tenant}/...` 公开读面。"""
+
+    #: 转化事件档（change shop-v2）：匿名、无 cookie，只记短期会话号 + 事件类型。
+    conversion = ConversionLog(settings.tenant_id, settings.data_dir)
 
     def shop_context(tenant: str) -> Drivers:
         """公开面的「租户闸」：路径里的租户必须等于本进程绑定租户。
@@ -185,6 +190,9 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             "title": payload.get("name"),
             "category": payload.get("category"),
             "images": payload.get("images") or [],
+            "description": payload.get("description") or "",
+            "specs": payload.get("specs") or {},
+            "variants": payload.get("variants") or [],
             "unit_price": price["unit_price"],
             "currency": price["currency"],
             "price_source": price["rule_chain"][0]["rate_source"],
@@ -251,6 +259,40 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             return Response(status_code=304, headers=dict(response.headers))
         return ok_shell(card)
 
+    # ---- 商品图片（change shop-v2 A）----
+    # 图片落在租户数据目录 shop-assets/<tenant>/，经同一 API 公开读；发布产物只引用
+    # 这个稳定 URL，不做二次拷贝（相对路径与对象存储 URL 都成立）。
+    @app.get("/shop/{tenant}/assets/{name}")
+    async def shop_asset(tenant: str, name: str, request: Request):
+        _rate_check(request.client.host if request.client else "unknown")
+        shop_context(tenant)
+        safe = Path(name).name                       # 掐掉任何路径分隔/上跳
+        if safe != name or safe in ("", ".", ".."):
+            raise ApiError("NOT_FOUND", "资源不存在", detail={})
+        path = settings.data_path() / "shop-assets" / tenant / safe
+        if not path.is_file():
+            raise ApiError("NOT_FOUND", "资源不存在", detail={})
+        ctype = mimetypes.guess_type(safe)[0] or "application/octet-stream"
+        return Response(content=path.read_bytes(), media_type=ctype,
+                        headers={"Cache-Control": "public, max-age=3600"})
+
+    # ---- 转化事件（change shop-v2 C）----
+    # 匿名、无 cookie：只收短期会话号 + 事件类型 + 可选商品/订单，写入即事实。
+    @app.post("/shop/{tenant}/events", status_code=202)
+    async def shop_record_event(tenant: str, body: dict[str, Any], request: Request):
+        _rate_check(request.client.host if request.client else "unknown")
+        shop_context(tenant)
+        if not isinstance(body, dict):
+            raise ApiError("INVALID_ARGUMENT", "事件须为 JSON 对象")
+        try:
+            ev = conversion.record(str(body.get("kind") or ""),
+                                   session=str(body.get("session") or ""),
+                                   product_code=body.get("productId"),
+                                   order_ref=body.get("orderRef"))
+        except TemplateError as exc:
+            raise adapt_exception(exc) from exc
+        return ok_shell({"recorded": True, "kind": ev["kind"]})
+
     # ---- 零售下单（change establish-ai-native-ecommerce-stack 0.7/0.9）----
     # 匿名可下单：零售买家没有客户档案、没有登录态。归属用下单时给出的
     # 收货联系信息（ship_to），格式不对就拒；**绝不**回落成「某个默认客户」。
@@ -316,6 +358,13 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                   "lines": out["priced_lines"]}
         if idem:
             _ORDER_IDEMPOTENCY[idem] = result
+        session = str(body.get("session") or "").strip()
+        if session:
+            try:
+                conversion.record(ORDER_KIND, session=session,
+                                  order_ref=out["order_ref"])
+            except TemplateError:
+                pass                              # 转化留痕失败不影响下单
         response.headers["Location"] = f"/shop/{tenant}/orders/{out['order_ref']}"
         response.headers["Cache-Control"] = "no-store"
         return ok_shell(result)
@@ -352,6 +401,11 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                     if e.get("record") == "payment_received"
                     and e.get("order_ref") == order_ref
                     and e.get("status") == "accepted"]
+        shipments = [e.get("payload") or {} for e in d.orders._events()
+                     if e.get("record") == "shipment"
+                     and e.get("order_ref") == order_ref
+                     and e.get("status") == "shipped"]
+        ship = shipments[-1] if shipments else None
         return ok_shell({
             "order_ref": order_ref,
             "status": ev.get("status"),
@@ -361,6 +415,11 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             "payment_state": "received" if payments else "awaiting_payment",
             "refunded_total": _refunded_total(d.orders._events(), order_ref),
             "shipped_to": {"name": (payload.get("ship_to") or {}).get("name")},
+            "shipment": ({"carrier": ship.get("carrier"),
+                          "tracking_no": ship.get("tracking_no"),
+                          "shipped_at": ship.get("shipped_at")}
+                         if ship else None),
+            "fulfillment_state": "shipped" if ship else "pending",
         })
 
     @app.post("/shop/{tenant}/orders/{order_ref}/payment")
@@ -458,6 +517,36 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             raise adapt_exception(exc) from exc
         return ok_shell(out)
 
+    # ---- 发货（change shop-v2 D）----
+    @app.post("/shop/{tenant}/merchant/orders/{order_ref}/shipment")
+    async def shop_merchant_ship(tenant: str, order_ref: str, body: dict[str, Any],
+                                 request: Request):
+        """商家登记发货：仅已确认预付单；幂等；只记事实，不调物流。"""
+        _require_merchant(request)
+        d = shop_context(tenant)
+        body = body if isinstance(body, dict) else {}
+        try:
+            out = d.orders.record_shipment(
+                order_ref,
+                carrier=str(body.get("carrier") or ""),
+                tracking_no=str(body.get("trackingNo") or body.get("tracking_no") or ""),
+                shipped_at=body.get("shippedAt"),
+                recorded_by=str(body.get("recordedBy") or "merchant"))
+        except TemplateError as exc:
+            raise adapt_exception(exc) from exc
+        return ok_shell(out)
+
+    # ---- 转化漏斗（change shop-v2 C）----
+    @app.get("/shop/{tenant}/merchant/analytics")
+    async def shop_merchant_analytics(tenant: str, request: Request,
+                                      day: str | None = None):
+        """商家读转化漏斗：由真实事件派生；无数据如实 0，不虚构。"""
+        _require_merchant(request)
+        shop_context(tenant)
+        target = (day or _today())[:10]
+        return ok_shell({"funnel": conversion.funnel(target),
+                         "daily": conversion.daily(14)})
+
     # ---- 付款指引（change: close-the-storefront-loop D4）----
     # 投影租户清单的 `settlement`/`payee` 面向买家：收款去向本就该给买家看。
     # 未声明 ⇒ 如实 NOT_WIRED（不造默认收款账户，也不假装可在线支付）。
@@ -468,9 +557,20 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         payee = (settings.storefront_payee or "").strip()
         if not settlement or not payee:
             return None
+        channel = (settings.storefront_payment or "manual").strip() or "manual"
+        if channel not in ("aggregate", "static_qr", "manual"):
+            channel = "manual"
+        qr = (settings.storefront_payment_qr or "").strip() or None
+        if channel == "static_qr" and not qr:
+            channel = "manual"          # 声明了静态码却没码 → 如实降级人工
         out: dict[str, Any] = {"settlement": settlement, "payee": payee,
+                               "channel": channel, "qr_url": qr,
                                "note": "钱进商家自有账户；平台不经手资金"}
-        if settlement == "offline_transfer":
+        if channel in ("static_qr", "aggregate"):
+            out["instructions"] = ("请扫描收款码并向上述收款账户付款，转账备注填写订单号；"
+                                   "付款后凭订单号在店面查询到账状态。"
+                                   if qr else "请按商家给定方式付款，备注填写订单号。")
+        else:
             out["instructions"] = ("请向上述收款账户转账，转账备注填写订单号；"
                                    "付款后凭订单号在店面查询到账状态。")
         return out
