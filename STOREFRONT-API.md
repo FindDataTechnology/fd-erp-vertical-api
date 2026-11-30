@@ -34,6 +34,7 @@
 | GET | `/shop/{tenant}/promotions` | 无（公开只读：当前满减提示） | 匿名 |
 | GET | `/shop/{tenant}/rating` | 无（店铺评分：已通过评价聚合） | 匿名 |
 | GET | `/shop/{tenant}/products/{product_id}/reviews` | 无（公开只读：评价与评分） | 匿名 |
+| GET | `/shop/{tenant}/products/{product_id}/questions` | 无（公开只读：已通过问答） | 匿名 |
 | GET | `/.well-known/acp.json` | 无（ACP 发现文档，域级） | 匿名 |
 
 ### 匿名理由与声明出处
@@ -129,6 +130,10 @@
 | POST | `/shop/{tenant}/merchant/reviews/{review_id}/approve` | 商家令牌 | 商家 |
 | POST | `/shop/{tenant}/merchant/reviews/{review_id}/reject` | 商家令牌 | 商家 |
 | POST | `/shop/{tenant}/merchant/reviews/{review_id}/reply` | 商家令牌 | 商家 |
+| GET | `/shop/{tenant}/merchant/questions` | 商家令牌 | 商家 |
+| POST | `/shop/{tenant}/merchant/questions/{qa_id}/approve` | 商家令牌 | 商家 |
+| POST | `/shop/{tenant}/merchant/questions/{qa_id}/reject` | 商家令牌 | 商家 |
+| POST | `/shop/{tenant}/merchant/questions/{qa_id}/answer` | 商家令牌 | 商家 |
 | POST | `/shop/{tenant}/merchant/orders/{order_ref}/return/decide` | 商家令牌 | 商家 |
 | GET | `/shop/{tenant}/merchant/orders.csv` | 商家令牌 | 商家 |
 | PUT | `/shop/{tenant}/merchant/stock` | 商家令牌 | 商家 |

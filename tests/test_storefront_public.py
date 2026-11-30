@@ -1599,3 +1599,29 @@ def test_shipping_default_zero(shop):
     client, *_ = shop
     d = _order(client).json()["data"]
     assert float(d["shipping_fee"]) == 0.0 and float(d["amount_total"]) == 99.0
+
+
+# ==== storefront-qa-and-picklist ====
+
+
+def test_product_qa_flow(shop):
+    client, *_ = shop
+    r = client.post(f"/shop/{TENANT}/products/SKU-001/questions",
+                    json={"question": "有货吗？"})
+    assert r.status_code == 201, r.text
+    qid = r.json()["data"]["id"]
+    # 待审不公开
+    public = client.get(f"/shop/{TENANT}/products/SKU-001/questions").json()["data"]["questions"]
+    assert public == []
+    # 商家回答即公开
+    client.post(f"/shop/{TENANT}/merchant/questions/{qid}/answer", headers=MERCHANT_H,
+                json={"answer": "现货，今天发"})
+    public = client.get(f"/shop/{TENANT}/products/SKU-001/questions").json()["data"]["questions"]
+    assert public and public[0]["answer"] == "现货，今天发"
+
+
+def test_order_read_includes_phone(shop):
+    client, *_ = shop
+    ref = _order(client).json()["data"]["order_ref"]
+    d = client.get(f"/shop/{TENANT}/orders/{ref}").json()["data"]
+    assert d["shipped_to"]["phone"] == "13800000000"

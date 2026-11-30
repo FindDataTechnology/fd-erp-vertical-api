@@ -34,6 +34,7 @@ from fd_erp_vertical_templates.coupons import CouponBook
 from fd_erp_vertical_templates.errors import TemplateError
 from fd_erp_vertical_templates.richtext import render as render_rich
 from fd_erp_vertical_templates.promotions import PromoBook
+from fd_erp_vertical_templates.qa import QaBook
 from fd_erp_vertical_templates.reviews import ReviewBook
 from fd_erp_vertical_templates.shop_profile import ShopProfile
 from fd_erp_vertical_templates.stock import StockStore
@@ -130,6 +131,8 @@ def register_storefront_face(app: FastAPI, settings: Settings,
     reviews = ReviewBook(settings.tenant_id, settings.data_dir)
     #: 营业开关/公告（change storefront-store-controls）。
     profile_book = ShopProfile(settings.tenant_id, settings.data_dir)
+    #: 商品问答（change storefront-qa-and-picklist）。
+    qa = QaBook(settings.tenant_id, settings.data_dir)
 
     def shop_context(tenant: str) -> Drivers:
         """公开面的「租户闸」：路径里的租户必须等于本进程绑定租户。
@@ -597,7 +600,8 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             "payment_state": "received" if payments else "awaiting_payment",
             "stock_status": payload.get("stock_status") or "unverified",
             "refunded_total": _refunded_total(d.orders._events(), order_ref),
-            "shipped_to": {"name": (payload.get("ship_to") or {}).get("name")},
+            "shipped_to": {"name": (payload.get("ship_to") or {}).get("name"),
+                           "phone": (payload.get("ship_to") or {}).get("phone")},
             **({"buyer_note": payload["buyer_note"]} if payload.get("buyer_note") else {}),
             "shipment": ({"carrier": ship.get("carrier"),
                           "tracking_no": ship.get("tracking_no"),
@@ -1146,6 +1150,60 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             return ok_shell({"avg": None, "count": 0})
         avg = round(sum(int(r.get("rating") or 0) for r in rows) / len(rows), 2)
         return ok_shell({"avg": avg, "count": len(rows)})
+
+    # ---- 商品问答（change storefront-qa-and-picklist）----
+    @app.get("/shop/{tenant}/products/{product_id}/questions")
+    async def shop_product_questions(tenant: str, product_id: str, request: Request):
+        _rate_check(request.client.host if request.client else "unknown")
+        shop_context(tenant)
+        return ok_shell({"questions": qa.list(product_id)})
+
+    @app.post("/shop/{tenant}/products/{product_id}/questions", status_code=201)
+    async def shop_product_question_add(tenant: str, product_id: str,
+                                        body: dict[str, Any], request: Request):
+        _rate_check(request.client.host if request.client else "unknown")
+        shop_context(tenant)
+        try:
+            rec = qa.add(product_id, str((body or {}).get("question") or ""))
+        except TemplateError as exc:
+            raise adapt_exception(exc) from exc
+        return ok_shell(rec)
+
+    @app.get("/shop/{tenant}/merchant/questions")
+    async def shop_merchant_questions(tenant: str, request: Request,
+                                      product: str | None = None,
+                                      status: str | None = None):
+        _require_merchant(request)
+        shop_context(tenant)
+        return ok_shell({"questions": qa.list(product, status=status)})
+
+    @app.post("/shop/{tenant}/merchant/questions/{qa_id}/approve")
+    async def shop_merchant_qa_approve(tenant: str, qa_id: str, request: Request):
+        _require_merchant(request)
+        shop_context(tenant)
+        try:
+            return ok_shell(qa.set_status(qa_id, "approved"))
+        except TemplateError as exc:
+            raise adapt_exception(exc) from exc
+
+    @app.post("/shop/{tenant}/merchant/questions/{qa_id}/reject")
+    async def shop_merchant_qa_reject(tenant: str, qa_id: str, request: Request):
+        _require_merchant(request)
+        shop_context(tenant)
+        try:
+            return ok_shell(qa.set_status(qa_id, "rejected"))
+        except TemplateError as exc:
+            raise adapt_exception(exc) from exc
+
+    @app.post("/shop/{tenant}/merchant/questions/{qa_id}/answer")
+    async def shop_merchant_qa_answer(tenant: str, qa_id: str,
+                                      body: dict[str, Any], request: Request):
+        _require_merchant(request)
+        shop_context(tenant)
+        try:
+            return ok_shell(qa.answer(qa_id, str((body or {}).get("answer") or "")))
+        except TemplateError as exc:
+            raise adapt_exception(exc) from exc
 
     # ---- 付款指引（change: close-the-storefront-loop D4）----
     # 投影租户清单的 `settlement`/`payee` 面向买家：收款去向本就该给买家看。
