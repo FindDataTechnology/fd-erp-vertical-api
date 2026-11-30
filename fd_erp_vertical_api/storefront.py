@@ -1066,9 +1066,11 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         shop_context(tenant)
         body = body if isinstance(body, dict) else {}
         try:
-            out = profile_book.set(open=body.get("open"),
-                                   announcement=body.get("announcement"),
-                                   hours=body.get("hours"))
+            out = profile_book.set(
+                open=body.get("open"), announcement=body.get("announcement"),
+                hours=body.get("hours"),
+                **{k: body[k] for k in ("about", "shipping_policy", "returns_policy")
+                   if k in body})
         except TemplateError as exc:
             raise adapt_exception(exc) from exc
         return ok_shell(out)
@@ -1213,6 +1215,9 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             "open": profile_book.is_open(),
             "hours": profile_book.get().get("hours"),
             "announcement": profile_book.get().get("announcement") or "",
+            "about": profile_book.get().get("about") or "",
+            "shipping_policy": profile_book.get().get("shipping_policy") or "",
+            "returns_policy": profile_book.get().get("returns_policy") or "",
         })
 
     # ---- 商家装修读写（change merchant-storefront-console D3）----

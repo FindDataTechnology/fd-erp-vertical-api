@@ -1537,3 +1537,28 @@ def test_shop_rating(shop):
     client.post(f"/shop/{TENANT}/merchant/reviews/{rid}/approve", headers=MERCHANT_H)
     r = client.get(f"/shop/{TENANT}/rating").json()["data"]
     assert r["count"] >= 1 and r["avg"] is not None
+
+
+# ==== storefront-shop-policies ====
+
+
+def test_shop_policies_api(shop):
+    client, *_ = shop
+    r = client.put(f"/shop/{TENANT}/merchant/profile", headers=MERCHANT_H,
+                   json={"about": "**好店**", "shipping_policy": "顺丰包邮",
+                         "returns_policy": "7 天无理由"})
+    assert r.status_code == 200, r.text
+    prof = client.get(f"/shop/{TENANT}/storefront-profile").json()["data"]
+    assert prof["about"] == "**好店**"
+    assert prof["shipping_policy"] == "顺丰包邮"
+    assert prof["returns_policy"] == "7 天无理由"
+
+
+def test_shop_policy_too_long(tmp_path):
+    from fd_erp_vertical_templates.shop_profile import ShopProfile
+    sp = ShopProfile("t", tmp_path)
+    try:
+        sp.set(about="x" * 2001)
+        assert False, "should reject"
+    except Exception as exc:
+        assert "2000" in str(exc)
