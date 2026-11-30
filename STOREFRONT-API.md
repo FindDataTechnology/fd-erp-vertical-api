@@ -72,6 +72,8 @@
   商家订单 `GET /merchant/orders?q=` 可按单号/收货人/电话过滤。
 - 评价审核（change `storefront-order-ops`）：新评价待审，公开只计已通过；商家批准/驳回/删除。
   订单导出 `GET /merchant/orders.csv?start&end&status`（text/csv）。
+- 物流轨迹（change `storefront-infra-wiring`）：订单读面 `tracking_state`（not_configured/ok/unavailable）
+  与 `tracking_events`；配置 TRACK_PROVIDER=http + TRACK_API_URL 启用。
 - 基础设施接线（change `storefront-infra-wiring`）：买家邮件通知（SMTP，缺配置静默跳过）、
   库存跨副本锁（Redis，REDIS_HOST 配置时）、图片落专用桶 `shop-media`。
 - 取消原因（change `storefront-final-polish`）：reports 增 `cancellations`（近30天取消原因 Top）；

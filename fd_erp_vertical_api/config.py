@@ -95,6 +95,10 @@ class Settings:
     #: 库存跨副本锁（Redis）；未配则回落到本机 flock。
     redis_host: str | None = None
     redis_port: int = 6379
+    #: 物流轨迹（change storefront-infra-wiring）：可插拔 provider；未配如实降级。
+    track_provider: str | None = None
+    track_api_url: str | None = field(default=None, repr=False)
+    track_api_key: str | None = field(default=None, repr=False)
     #: 店面装修声明（JSON 字符串，change merchant-storefront-theming）。解析在 API：
     #: 预设默认 ⊕ 校验后的令牌，坏值回落到默认并记 rejected——店面不因配置手抖崩。
     storefront_theme: str | None = field(default=None, repr=False)
@@ -145,6 +149,9 @@ class Settings:
             notify_from=_env("NOTIFY_FROM", _env("SMTP_USER")),
             redis_host=_env("REDIS_HOST"),
             redis_port=_int_env("REDIS_PORT", 6379),
+            track_provider=_env("TRACK_PROVIDER"),
+            track_api_url=_env("TRACK_API_URL"),
+            track_api_key=_env("TRACK_API_KEY"),
             storefront_theme=_env("ERP_STOREFRONT_THEME"),
             storefront_title=_env("ERP_STOREFRONT_TITLE"),
             public_base_url=(_env("ERP_PUBLIC_BASE_URL", "https://erp.finddatatech.cloud")

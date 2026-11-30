@@ -1805,3 +1805,21 @@ def test_order_email_validation(shop):
     # 邮箱存进订单事实（由订单读面暴露的 ship_to 间接可见：走 merchant CSV 或 timeline 均可）
     got = client.get(f"/shop/{TENANT}/orders/{ref}").json()["data"]
     assert got["order_ref"] == ref
+
+
+# ==== storefront-infra-wiring: tracking interface ====
+
+
+def test_tracking_not_configured_and_stub(shop, monkeypatch):
+    client, *_ = shop
+    ref = _shipped_order(client)
+    got = client.get(f"/shop/{TENANT}/orders/{ref}").json()["data"]
+    assert got["tracking_state"] == "not_configured" and got["tracking_events"] == []
+    import fd_erp_vertical_api.tracking as tr
+
+    class Stub:
+        def query(self, carrier, tracking_no):
+            return [{"time": "2026-12-01T10:00:00", "status": "运输中", "desc": "已揽收"}]
+    monkeypatch.setattr(tr, "provider", lambda s: Stub())
+    got2 = client.get(f"/shop/{TENANT}/orders/{ref}").json()["data"]
+    assert got2["tracking_state"] == "ok" and got2["tracking_events"][0]["status"] == "运输中"

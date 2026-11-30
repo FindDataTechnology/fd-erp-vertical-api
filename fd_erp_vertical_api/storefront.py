@@ -50,7 +50,7 @@ from .drivers import Drivers
 from .envelope import list_shell, ok_shell, parse_page_params
 from .errors import ApiError, adapt_exception
 from .media import TYPE_BY_EXT, MediaStore, _sniff
-from . import notify
+from . import notify, tracking
 
 #: 下单幂等：进程内表（单副本）。存整份成功响应，同键重放直接回放——真实去重
 #: 在编排层用订单号，这里只挡「客户端超时重试」这一类重复提交。
@@ -604,6 +604,19 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                      and e.get("order_ref") == order_ref
                      and e.get("status") == "shipped"]
         ship = shipments[-1] if shipments else None
+        tracking_state = "none"
+        tracking_events: list[dict[str, Any]] = []
+        if ship is not None and ship.get("tracking_no"):
+            prov = tracking.provider(settings)
+            if prov is None:
+                tracking_state = "not_configured"
+            else:
+                try:
+                    tracking_events = prov.query(str(ship.get("carrier") or ""),
+                                                 str(ship.get("tracking_no")))
+                    tracking_state = "ok"
+                except Exception:  # noqa: BLE001 轨迹不可得不影响订单读取
+                    tracking_state = "unavailable"
         receipts = [e for e in d.orders._events()
                     if e.get("record") == "receipt" and e.get("order_ref") == order_ref
                     and e.get("status") == "received"]
@@ -676,6 +689,8 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                           "tracking_no": ship.get("tracking_no"),
                           "shipped_at": ship.get("shipped_at")}
                          if ship else None),
+            "tracking_state": tracking_state,
+            "tracking_events": tracking_events,
             "fulfillment_state": ("received" if receipts else
                                   ("shipped" if ship else "pending")),
             "receipt_state": "received" if receipts else ("shipped" if ship else "pending"),
