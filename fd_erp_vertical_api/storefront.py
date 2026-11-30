@@ -886,16 +886,82 @@ def register_storefront_face(app: FastAPI, settings: Settings,
 
     @app.get("/shop/{tenant}/merchant/reviews")
     async def shop_merchant_reviews(tenant: str, request: Request,
-                                    product: str | None = None):
+                                    product: str | None = None,
+                                    status: str | None = None):
         _require_merchant(request)
         shop_context(tenant)
-        return ok_shell({"reviews": reviews.list(product)})
+        return ok_shell({"reviews": reviews.list(product, status=status)})
 
     @app.delete("/shop/{tenant}/merchant/reviews/{review_id}")
     async def shop_merchant_review_delete(tenant: str, review_id: str, request: Request):
         _require_merchant(request)
         shop_context(tenant)
         return ok_shell({"deleted": reviews.delete(review_id)})
+
+    @app.post("/shop/{tenant}/merchant/reviews/{review_id}/approve")
+    async def shop_merchant_review_approve(tenant: str, review_id: str, request: Request):
+        _require_merchant(request)
+        shop_context(tenant)
+        try:
+            return ok_shell(reviews.set_status(review_id, "approved"))
+        except TemplateError as exc:
+            raise adapt_exception(exc) from exc
+
+    @app.post("/shop/{tenant}/merchant/reviews/{review_id}/reject")
+    async def shop_merchant_review_reject(tenant: str, review_id: str, request: Request):
+        _require_merchant(request)
+        shop_context(tenant)
+        try:
+            return ok_shell(reviews.set_status(review_id, "rejected"))
+        except TemplateError as exc:
+            raise adapt_exception(exc) from exc
+
+    @app.get("/shop/{tenant}/merchant/orders.csv")
+    async def shop_merchant_orders_csv(tenant: str, request: Request,
+                                       start: str | None = None, end: str | None = None,
+                                       status: str | None = None):
+        """导出订单 CSV（全部或按日期/状态筛选），供对账。"""
+        _require_merchant(request)
+        d = shop_context(tenant)
+        events = d.orders._events()
+        paid = {e.get("order_ref") for e in events
+                if e.get("record") == "payment_received" and e.get("status") == "accepted"}
+        latest: dict[str, dict[str, Any]] = {}
+        for e in events:
+            if e.get("record") != "order":
+                continue
+            ref = e.get("ref")
+            p2 = e.get("payload") or {}
+            if "amount_total" in p2:
+                latest[ref] = {**e, "payload": p2}
+            elif ref in latest:
+                latest[ref]["status"] = e.get("status")
+        def esc(v: Any) -> str:
+            s2 = str(v if v is not None else "")
+            return '"' + s2.replace('"', '""') + '"' if any(c in s2 for c in ',"\n') else s2
+        out = ["order_ref,day,status,payment,amount,currency,coupon,promo,buyer_note,name,lines"]
+        for ref, e in latest.items():
+            p2 = e.get("payload") or {}
+            day = str(p2.get("day") or "")
+            st = e.get("status") or ""
+            if start and day and day < start:
+                continue
+            if end and day and day > end:
+                continue
+            if status and st != status:
+                continue
+            coupon = (p2.get("coupon") or {}).get("code") or ""
+            promo = (p2.get("promo") or {}).get("reduce") or ""
+            lines = "; ".join(f"{ln.get('product')}x{ln.get('qty')}"
+                              for ln in p2.get("lines") or [])
+            out.append(",".join(esc(x) for x in [
+                ref, day, st, "received" if ref in paid else "awaiting",
+                p2.get("amount_total"), p2.get("currency"), coupon, promo,
+                p2.get("buyer_note") or "", (p2.get("ship_to") or {}).get("name") or "",
+                lines]))
+        return Response(content=chr(10).join(out) + chr(10), media_type="text/csv",
+                        headers={"Content-Disposition":
+                                 f'attachment; filename="orders-{tenant}.csv"'})
 
     # ---- 营业开关/公告（change storefront-store-controls）----
     @app.get("/shop/{tenant}/merchant/profile")

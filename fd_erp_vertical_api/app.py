@@ -82,6 +82,9 @@ SHOP_PATHS: dict[str, str] = {
     "/shop/{tenant}/merchant/promos/{promo_id}/active": "商家满减启停（要商家身份）",
     "/shop/{tenant}/merchant/reviews": "商家评价列表（要商家身份）",
     "/shop/{tenant}/merchant/reviews/{review_id}": "商家删除评价（要商家身份）",
+    "/shop/{tenant}/merchant/reviews/{review_id}/approve": "商家批准评价（要商家身份）",
+    "/shop/{tenant}/merchant/reviews/{review_id}/reject": "商家驳回评价（要商家身份）",
+    "/shop/{tenant}/merchant/orders.csv": "商家导出订单 CSV（要商家身份；可按日期/状态筛选）",
     "/shop/{tenant}/merchant/orders/{order_ref}/shipment": "商家登记发货（要商家身份；只记承运商+运单号）",
     # ACP（change acp-checkout-surface）：外部 AI 买家建会话/查会话/complete；匿名族。
     "/shop/{tenant}/acp/checkout_sessions": "ACP 建结账会话（匿名；服务端取价建预付单）",

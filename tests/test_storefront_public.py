@@ -1254,6 +1254,12 @@ def test_review_add_and_summary(shop):
                     json={"rating": 5, "text": "很好"})
     assert r.status_code == 201, r.text
     client.post(f"/shop/{TENANT}/products/SKU-001/reviews", json={"rating": 3})
+    # 待审不计入
+    assert client.get(f"/shop/{TENANT}/products/SKU-001/reviews").json()["data"]["summary"]["count"] == 0
+    pend = client.get(f"/shop/{TENANT}/merchant/reviews?status=pending",
+                      headers=MERCHANT_H).json()["data"]["reviews"]
+    for rv in pend:
+        client.post(f"/shop/{TENANT}/merchant/reviews/{rv['id']}/approve", headers=MERCHANT_H)
     got = client.get(f"/shop/{TENANT}/products/SKU-001/reviews").json()["data"]
     assert got["summary"] == {"avg": 4.0, "count": 2}
     assert client.get(f"/shop/{TENANT}/products/SKU-001").json()["data"]["rating"]["count"] == 2
@@ -1328,3 +1334,11 @@ def test_sort_sales_and_reports(shop):
     _set_stock(client, [{"code": "SKU-001", "qty": 2}])
     rep2 = client.get(f"/shop/{TENANT}/merchant/reports", headers=MERCHANT_H).json()["data"]
     assert any(x["code"] == "SKU-001" for x in rep2["low_stock"])
+
+
+def test_orders_csv_export(shop):
+    client, *_ = shop
+    ref = _order(client).json()["data"]["order_ref"]
+    r = client.get(f"/shop/{TENANT}/merchant/orders.csv", headers=MERCHANT_H)
+    assert r.status_code == 200 and "text/csv" in r.headers["content-type"]
+    assert ref in r.text and r.text.splitlines()[0].startswith("order_ref,")

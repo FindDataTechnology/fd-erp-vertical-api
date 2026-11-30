@@ -53,6 +53,8 @@
   `{id,label,price,sellable}`；`sellable` = 有变体价或基础零售价可售。
 - `stock`：能取到可用量给数值，取不到给 `null`（**不装 0**）；缺 `stock` 不影响可售。
 - `description_html`：服务端安全渲染的富文本（前端直接替换，不在 JS 重建 Markdown）。
+- 评价审核（change `storefront-order-ops`）：新评价待审，公开只计已通过；商家批准/驳回/删除。
+  订单导出 `GET /merchant/orders.csv?start&end&status`（text/csv）。
 - 报表（change `storefront-insights-and-favorites`）：`/merchant/reports` 返回近 30 天热销与低库存；
   `/products?sort=sales` 按销量降序；店面支持本机收藏。
 - 营业开关/公告（change `storefront-store-controls`）：`storefront-profile` 增 `open/announcement`；
@@ -84,7 +86,7 @@
 | 方法 | 路径 | 权限 | 身份 |
 |---|---|---|---|
 | POST | `/shop/{tenant}/orders` | 无（预付单不占信用） | 匿名 |
-| POST | `/shop/{tenant}/products/{product_id}/reviews` | 无（匿名提交评价，限流） | 匿名 |
+| POST | `/shop/{tenant}/products/{product_id}/reviews` | 无（匿名提交，待审，限流） | 匿名 |
 | GET | `/shop/{tenant}/orders/{order_ref}` | 无（凭不透明单号） | 匿名 |
 | POST | `/shop/{tenant}/orders/{order_ref}/cancel` | 无（凭不透明单号，仅未付款，幂等） | 匿名 |
 | POST | `/shop/{tenant}/orders/{order_ref}/payment` | 无 grant（商家侧动作） | 商家 |
@@ -110,6 +112,9 @@
 | POST | `/shop/{tenant}/merchant/promos/{promo_id}/active` | 商家令牌 | 商家 |
 | GET | `/shop/{tenant}/merchant/reviews` | 商家令牌 | 商家 |
 | DELETE | `/shop/{tenant}/merchant/reviews/{review_id}` | 商家令牌 | 商家 |
+| POST | `/shop/{tenant}/merchant/reviews/{review_id}/approve` | 商家令牌 | 商家 |
+| POST | `/shop/{tenant}/merchant/reviews/{review_id}/reject` | 商家令牌 | 商家 |
+| GET | `/shop/{tenant}/merchant/orders.csv` | 商家令牌 | 商家 |
 | PUT | `/shop/{tenant}/merchant/stock` | 商家令牌 | 商家 |
 | DELETE | `/shop/{tenant}/merchant/theme` | 商家令牌 | 商家 |
 
