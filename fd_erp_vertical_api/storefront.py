@@ -460,7 +460,7 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                 raise ApiError("INVALID_ARGUMENT",
                                f"X-ERP-Grant-Budget 须为数字：{grant_budget!r}") from exc
 
-        if not profile_book.get().get("open", True):
+        if not profile_book.is_open():
             raise ApiError("WORKFLOW_STATE", "本店暂停接单", detail={"open": False})
         coupon_rule = None
         coupon_code = str(body.get("couponCode") or body.get("coupon_code") or "").strip()
@@ -1019,7 +1019,8 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         body = body if isinstance(body, dict) else {}
         try:
             out = profile_book.set(open=body.get("open"),
-                                   announcement=body.get("announcement"))
+                                   announcement=body.get("announcement"),
+                                   hours=body.get("hours"))
         except TemplateError as exc:
             raise adapt_exception(exc) from exc
         return ok_shell(out)
@@ -1104,7 +1105,9 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             "shop_title": (settings.storefront_title or "").strip() or None,
             "payment": _payment_payload(),
             "theme": _resolved_theme(),
-            **profile_book.get(),
+            "open": profile_book.is_open(),
+            "hours": profile_book.get().get("hours"),
+            "announcement": profile_book.get().get("announcement") or "",
         })
 
     # ---- 商家装修读写（change merchant-storefront-console D3）----

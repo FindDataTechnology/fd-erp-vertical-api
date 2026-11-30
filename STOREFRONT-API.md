@@ -53,6 +53,8 @@
   `{id,label,price,sellable}`；`sellable` = 有变体价或基础零售价可售。
 - `stock`：能取到可用量给数值，取不到给 `null`（**不装 0**）；缺 `stock` 不影响可售。
 - `description_html`：服务端安全渲染的富文本（前端直接替换，不在 JS 重建 Markdown）。
+- 营业时段（change `storefront-business-hours`）：`PUT /merchant/profile` 可带 `hours:{days,start,end}`；
+  `storefront-profile` 的 `open` 为计算值（人工开启且在时段内）。
 - 买家完成（change `storefront-buyer-completion`）：已发货可确认收货、已到账可申请退货；
   `/products?sort=rating` 按均分降序（无评价在后）。
 - 评价审核（change `storefront-order-ops`）：新评价待审，公开只计已通过；商家批准/驳回/删除。

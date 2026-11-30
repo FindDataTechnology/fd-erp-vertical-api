@@ -1398,3 +1398,22 @@ def test_sort_rating(shop):
     ids = [p["productId"] for p in
            client.get(f"/shop/{TENANT}/products?sort=rating").json()["data"]]
     assert ids and ids[0] == "SKU-001", ids
+
+
+# ==== storefront-business-hours ====
+
+
+def test_shop_hours_is_open(tmp_path):
+    from datetime import datetime
+    from fd_erp_vertical_templates.shop_profile import ShopProfile
+    sp = ShopProfile("t", tmp_path)
+    # 周三 10:00；设周一-周五 09:00-18:00
+    wed10 = datetime(2026, 12, 2, 10, 0)   # 2026-12-02 是周三
+    sp.set(hours={"days": [0, 1, 2, 3, 4], "start": "09:00", "end": "18:00"})
+    assert sp.is_open(wed10) is True
+    assert sp.is_open(datetime(2026, 12, 2, 8, 0)) is False
+    assert sp.is_open(datetime(2026, 12, 6, 10, 0)) is False   # 周日
+    sp.set(open=False)
+    assert sp.is_open(wed10) is False
+    sp.set(open=True, hours=None)
+    assert sp.is_open(wed10) is True
