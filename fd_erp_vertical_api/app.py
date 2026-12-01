@@ -38,6 +38,7 @@ from .logs import access_log_middleware
 from .observability import instrument_middleware
 from .pagesets import PagesetAuth, load_pageset_auth, require_grant
 from .agriculture_face import register_agriculture_face
+from .hotel_face import register_hotel_face
 from .restaurant_face import register_restaurant_face
 from .statements import StatementService
 from .storefront import register_storefront_face
@@ -942,6 +943,9 @@ def create_app(settings: Settings, kernel=None, *,
     # 餐饮/中央厨房（deepen-restaurant-chain-template）：页集 restaurant.ops。
     register_restaurant_face(app, settings, app.state.drivers,
                              app.state.pageset_auth)
+    # 酒店预订/房态（hotel-vertical-end-to-end）：页集 hotel.ops。
+    register_hotel_face(app, settings, app.state.drivers,
+                        app.state.pageset_auth)
 
     # 请求计数（路由模板级，见 observability.py）。**必须最后注册**：Starlette 的
     # @app.middleware 是「后注册者在最外层」，放早了会被租户闸包在内侧，于是被闸

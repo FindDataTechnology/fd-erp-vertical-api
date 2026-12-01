@@ -49,6 +49,8 @@ PUBLISHED_PAGESET_KEYS: tuple[str, ...] = (
 INTERNAL_PAGESET_KEYS: tuple[str, ...] = (
     "supply-chain.fi",
     "supply-chain.wh",
+    # 酒店预订/房态（hotel-vertical-end-to-end）：内部运营面，不进客户端载荷。
+    "hotel.ops",
 )
 
 #: 契约锚：与 paas 客户端 `KNOWN_KEYS` **一字不差**（`tests/test_authz_contract.py` 逐项对拍）。
@@ -101,6 +103,10 @@ INTERNAL_GRANTS: frozenset[str] = frozenset({
     # WH 仓管作业：拍板（过确认门 + 投影 + 过账）。读与写都 MUST NOT 覆盖它——
     # 「能开一张单」与「能让这批货成为账面事实」是两件事，后者动的是对象余额。
     "inventory.confirm",
+    # 酒店预订/房态（hotel.ops）：看房态与预订
+    "hotel.read",
+    # 酒店预订/房态：设房态/下单（占房，超售整单拒）
+    "hotel.write",
 })
 
 #: 服务端实际接受的全部 grant 码（契约锚 + 内部）；授权配置按这一层收敛。

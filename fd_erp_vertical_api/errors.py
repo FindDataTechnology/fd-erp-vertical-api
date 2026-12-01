@@ -151,6 +151,12 @@ ERROR_CATALOG: dict[str, ErrorCodeMeta] = {
         "MERCHANT_NOT_CONFIGURED", "not_wired", False,
         "本进程未配置商家令牌（ERP_MERCHANT_TOKEN），商家动作不可用；请部署侧注入后重试。",
         503),
+    # 酒店房态（hotel-vertical-end-to-end）：区间可售不足，拒绝超售（不写负库存）。
+    # 可换房型/日期重试——是业务冲突，不是系统错误。
+    "OVERSELL": ErrorCodeMeta(
+        "OVERSELL", "conflict", False,
+        "房态在所选区间可售不足，已拒绝（不超售）；请换房型/日期或减少占用后重试。",
+        409),
 }
 
 #: 模板层错误码 → HTTP 映射补遗（TemplateError 独有码；语义同 TemplateError.CODES）
@@ -158,6 +164,7 @@ _TEMPLATE_CODE_HTTP: dict[str, int] = {
     "BUDGET_EXHAUSTED": 422,
     "MAPPING_INVALID": 400,
     "MANIFEST_INVALID": 400,
+    "OVERSELL": 409,          # 房态可售不足：区间冲突（客户端换日期/房型重试）
     "BOUNDARY_VIOLATION": 500,
 }
 

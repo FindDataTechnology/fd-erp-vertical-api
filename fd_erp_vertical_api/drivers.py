@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from fd_erp_vertical_templates.agriculture import AgricultureBook
+from fd_erp_vertical_templates.hotel_ops import HotelOps
 from fd_erp_vertical_templates.labor import LaborBook
 from fd_erp_vertical_templates.membership import MembershipBook
 from fd_erp_vertical_templates.fulfillment import (DemoLogisticsAdapter,
@@ -104,6 +105,8 @@ class Drivers:
     inventory: InventoryLane
     #: 农业溯源台账（add-agriculture-traceability-vertical）：档案/作业/批次/匿名展示。
     agriculture: AgricultureBook
+    #: 酒店预订运营（hotel-vertical-end-to-end）：房态/预订（进程内台账）/夜审编排。
+    hotel: HotelOps
     #: 门店排班（deepen-restaurant-chain-template）：班次/排班/工时。
     labor: LaborBook
     #: 会员与储值（deepen-restaurant-chain-template）：主数据/余额/积分。
@@ -208,6 +211,8 @@ def build_drivers(settings: Settings, kernel) -> Drivers:
     # 数量事实由本车道产生，处置面不造库存。
     inventory = InventoryLane(settings.tenant_id, data_dir, kernel)
     agriculture = AgricultureBook(settings.tenant_id, data_dir)
+    # 酒店预订运营：一进程一酒店（hotel_id=租户），房态/预订进程内台账（重启丢失，属演示级；持久化留后续）。
+    hotel = HotelOps(settings.tenant_id)
     labor = LaborBook(settings.tenant_id, data_dir)
     membership = MembershipBook(settings.tenant_id, data_dir, kernel=kernel, base_currency=settings.base_currency)
     aftersales = AfterSalesOrchestrator(settings.tenant_id, data_dir, master,
@@ -305,6 +310,7 @@ def build_drivers(settings: Settings, kernel) -> Drivers:
                    invoices=invoices, procurement=procurement, trade=trade,
                    fulfillment=fulfillment, freight=freight,
                    inventory=inventory, agriculture=agriculture, labor=labor,
+                   hotel=hotel,
                    membership=membership,
                    policy=policy, cost=cost, assets=assets,
                    budget=budget, invoice_receipts=invoice_receipts,
