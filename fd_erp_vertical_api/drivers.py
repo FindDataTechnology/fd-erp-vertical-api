@@ -211,8 +211,9 @@ def build_drivers(settings: Settings, kernel) -> Drivers:
     # 数量事实由本车道产生，处置面不造库存。
     inventory = InventoryLane(settings.tenant_id, data_dir, kernel)
     agriculture = AgricultureBook(settings.tenant_id, data_dir)
-    # 酒店预订运营：一进程一酒店（hotel_id=租户），房态/预订进程内台账（重启丢失，属演示级；持久化留后续）。
-    hotel = HotelOps(settings.tenant_id)
+    # 酒店预订运营：一进程一酒店（hotel_id=租户）。预订落 data_dir 台账并写内核
+    # hotel.booking_recorded（三面共享单一事实，ERP/交易/营销按 order_ref 引用）。
+    hotel = HotelOps(settings.tenant_id, kernel=kernel, data_dir=data_dir)
     labor = LaborBook(settings.tenant_id, data_dir)
     membership = MembershipBook(settings.tenant_id, data_dir, kernel=kernel, base_currency=settings.base_currency)
     aftersales = AfterSalesOrchestrator(settings.tenant_id, data_dir, master,
