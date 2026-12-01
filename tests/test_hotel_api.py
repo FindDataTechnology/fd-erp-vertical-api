@@ -124,3 +124,42 @@ def test_night_audit_returns_three_sections_and_occupancy(ctx):
     assert rep["flows"]["booking_flow_count"] == 1
     assert rep["diffs"]["diff_count"] == 0
     assert rep["occupancy"]["available"] is True and rep["occupancy"]["rooms_sold"] == 2
+
+
+def test_booking_emits_marketing_conversion_when_configured(ctx, monkeypatch):
+    import http.server
+    import threading
+    captured = []
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            n = int(self.headers.get("Content-Length", 0))
+            captured.append(json.loads(self.rfile.read(n)))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"accepted":true}')
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), _Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setenv("MARKETING_COLLECT_URL",
+                       f"http://127.0.0.1:{srv.server_port}/api/marketing/collect")
+    c, _, t = ctx
+    h = _H(t)
+    _set_avail(c, h, "2026-12-01", 1)
+    _set_avail(c, h, "2026-12-02", 1)
+    assert _book(c, h, order_ref="MK-1").status_code == 200
+    srv.shutdown()
+    assert captured and captured[0]["name"] == "booking_converted"
+    assert captured[0]["order_ref"] == f"booking:meituan:{t}:MK-1"
+
+
+def test_booking_works_without_marketing_configured(ctx, monkeypatch):
+    monkeypatch.delenv("MARKETING_COLLECT_URL", raising=False)
+    c, _, t = ctx
+    h = _H(t)
+    _set_avail(c, h, "2026-12-01", 1)
+    _set_avail(c, h, "2026-12-02", 1)
+    assert _book(c, h, order_ref="MK-2").status_code == 200

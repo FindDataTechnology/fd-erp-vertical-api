@@ -10,6 +10,9 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import os
+import urllib.request
 from typing import Any
 
 from fastapi import Depends, Request
@@ -25,6 +28,25 @@ from .pagesets import PagesetAuth, require_grant
 
 PAGESET = "hotel.ops"
 STAFF_HEADER = "X-ERP-Staff"
+
+
+def emit_booking_converted(stable_id: str) -> bool:
+    """预订成交转化：把 hotel.booking_recorded 的 stable_id 作为 order_ref 推给营销
+    采集端点（MARKETING_COLLECT_URL）。**默认关闭**（未配置即不发=ships-dark）；
+    失败吞掉不阻断下单（转化埋点是旁路事实，不是下单前置）。返回是否已投递。"""
+    url = os.environ.get("MARKETING_COLLECT_URL", "").strip()
+    if not url or not stable_id:
+        return False
+    try:
+        body = json.dumps({"name": "booking_converted", "order_ref": stable_id,
+                           "source": "erp-hotel"}).encode("utf-8")
+        req = urllib.request.Request(
+            url, data=body, method="POST",
+            headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=3).close()
+        return True
+    except Exception:  # noqa: BLE001 — 旁路事实投递失败不阻断下单
+        return False
 
 
 class _DictChannel(PaymentChannelAdapter):
@@ -104,7 +126,7 @@ def register_hotel_face(app, settings, d: Drivers, auth: PagesetAuth) -> None:
     @app.post("/erp/hotel/v1/bookings")
     async def create_booking(body: dict[str, Any],
                              ctx: dict = Depends(route("hotel.write"))):
-        return ok_shell(_run(
+        booking = _run(
             d.hotel.book,
             order_ref=str(body.get("order_ref") or ""),
             channel=str(body.get("channel") or ""),
@@ -117,7 +139,10 @@ def register_hotel_face(app, settings, d: Drivers, auth: PagesetAuth) -> None:
             ancillary_revenue=str(body.get("ancillary_revenue") or "0"),
             guest_ref=body.get("guest_ref"),
             at=str(body.get("at") or ""),
-            by=ctx["staff"]))
+            by=ctx["staff"])
+        # 营销转化旁路（默认关闭）：booking_converted 以 stable_id 为 order_ref。
+        emit_booking_converted(booking.get("stable_id", ""))
+        return ok_shell(booking)
 
     @app.get("/erp/hotel/v1/bookings")
     async def list_bookings(ctx: dict = Depends(route("hotel.read"))):
