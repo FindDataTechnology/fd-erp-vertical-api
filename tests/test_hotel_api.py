@@ -105,3 +105,22 @@ def test_list_bookings(ctx):
     _book(c, h, order_ref="L1")
     r = c.get("/erp/hotel/v1/bookings", headers=h)
     assert r.status_code == 200 and r.json()["data"][0]["order_ref"] == "L1"
+
+
+def test_night_audit_returns_three_sections_and_occupancy(ctx):
+    c, _, t = ctx
+    h = _H(t)
+    _set_avail(c, h, "2026-12-01", 2)
+    _set_avail(c, h, "2026-12-02", 2)
+    _book(c, h, order_ref="NA-1")  # checkin 2026-12-01, 2 nights, amount 300 settled
+    r = c.post("/erp/hotel/v1/night-audit", headers=h, json={
+        "day": "2026-12-01",
+        "pms_rooms_available": 10,
+        "settlements": {"meituan": [
+            {"id": "s1", "order_id": "NA-1", "amount": "300", "currency": "CNY",
+             "status": "settled", "fee": "0"}]}})
+    assert r.status_code == 200, r.text
+    rep = r.json()["data"]["report"]
+    assert rep["flows"]["booking_flow_count"] == 1
+    assert rep["diffs"]["diff_count"] == 0
+    assert rep["occupancy"]["available"] is True and rep["occupancy"]["rooms_sold"] == 2
