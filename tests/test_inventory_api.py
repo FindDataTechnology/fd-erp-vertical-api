@@ -89,7 +89,8 @@ class StubKernel:
         # 内核 query_events 的真实返回是 `{items, completeness}`（见
         # fd_erp_vertical_templates/cost.py 的同一处踩坑记录）。替身若自造 `rows`，
         # 这一面读错键也会一路绿——那正是本 suite 存在的理由。
-        return {"items": rows, "completeness": {"returned": len(rows)}}
+        return {"items": rows, "completeness": {"returned": len(rows)},
+                "data": rows}
 
     def decide_event(self, stable_id, decision, note=None):
         ev = self.events.get(stable_id)
@@ -117,7 +118,9 @@ class StubKernel:
         after = Decimal(self.balances.get(key, "0")) + Decimal(str(quantity_delta))
         self.balances[key] = str(after)
         self.project_calls.append((int(event_id), key[0]))
-        return {"quantity": str(after)}
+        return {"quantity": str(after),
+                "data": {"quantity": str(after)},
+                "completeness": {"returned": 1}}
 
     def post_event(self, event_id):
         if not self.posted:  # 缺过账规则：不当成已入账
@@ -128,7 +131,9 @@ class StubKernel:
         dim = dimension or {}
         key = (object_key, str(dim.get("warehouse") or ""),
                str(dim.get("lot") or ""))
-        return {"quantity": self.balances.get(key, "0")}
+        return {"quantity": self.balances.get(key, "0"),
+                "data": {"quantity": self.balances.get(key, "0")},
+                "completeness": {"returned": 1}}
 
 
 # ---- 夹具 -------------------------------------------------------------------
