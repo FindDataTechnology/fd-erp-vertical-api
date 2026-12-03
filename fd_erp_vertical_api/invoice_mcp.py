@@ -36,17 +36,20 @@ def register(mcp: FastMCP, drivers: Any) -> None:
     @mcp.tool(annotations=_READ_ONLY)
     def list_invoice_requests(status: str = "pending",
                               date_from: str | None = None,
-                              date_to: str | None = None) -> dict[str, Any]:
+                              date_to: str | None = None,
+                              customer_id: str | None = None) -> dict[str, Any]:
         """开票申请队列：默认只看待审（`status=all` 看全部）。
 
-        对应 REST `GET se/invoice-requests`。巡检岗靠它报积压、拍板岗靠它持门——
+        对应 REST `GET se/invoice-requests`（租户视图）与 `GET ue/invoice-requests`
+        （给 `customer_id` 收窄到单个客户）。巡检岗靠它报积压、拍板岗靠它持门——
         没有它，团队能审一条申请却看不见队列里还有多少在等。
         """
         want = (status or "").strip().lower()
         state = None if want == "all" else (want or "pending")
+        ids = ({str(customer_id)} if str(customer_id or "").strip()
+               else _customer_ids(drivers))
         out = drivers.invoices.requests_for_customers(
-            _customer_ids(drivers), status=state,
-            date_from=date_from, date_to=date_to)
+            ids, status=state, date_from=date_from, date_to=date_to)
         rows = out["rows"]
         extra = {k: v for k, v in out.items() if k != "rows"}
         return {"data": rows, "rows_returned": len(rows), "ok": True, **extra}

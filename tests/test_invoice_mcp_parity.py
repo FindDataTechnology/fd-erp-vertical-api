@@ -98,6 +98,12 @@ def test_read_tools_return_same_projections_as_rest(drivers):
     queue = _call(mcp, "list_invoice_requests", {"status": "all"})
     assert queue.data["rows_returned"] == 1
     assert queue.data["data"][0]["requestId"] == "IR-C-001-000001"
+    # 单客户视图（对应 REST ue/invoice-requests）：只回该客户。
+    cust = queue.data["data"][0]["customerId"]
+    assert _call(mcp, "list_invoice_requests",
+                 {"status": "all", "customer_id": cust}).data["rows_returned"] == 1
+    assert _call(mcp, "list_invoice_requests",
+                 {"status": "all", "customer_id": "nobody"}).data["rows_returned"] == 0
 
     # 已通过、尚无回执 → 未开票清单看得见；开票后消失。
     gap = _call(mcp, "unissued_invoices")

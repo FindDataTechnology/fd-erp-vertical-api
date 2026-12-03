@@ -9,7 +9,7 @@
   "description": "ERP 发票专属读面 MCP：开票申请队列、回执与未开票清单、期间抵扣资格、进销项金额核对、台账与单票。全部只读；写面（审核/登记/红冲）不经此面——审核由内核 decide_event 覆盖。change: fix-invoice-read-mcp-parity。",
   "note": "工具与 REST 面共用同一份模板层投影（Drivers.cn_invoices / drivers.invoices / drivers.invoice_receipts），不另写取数。真源是 fd_erp_vertical_api/invoice_mcp.py 的 register()；本文件是对拍清单。",
   "rest_routes": {
-    "list_invoice_requests": "GET /erp/supply-chain/v1/se/invoice-requests",
+    "list_invoice_requests": "GET /erp/supply-chain/v1/se/invoice-requests（租户视图）/ GET /erp/supply-chain/v1/ue/invoice-requests（带 customer_id）",
     "receipts_for": "引擎层查询（无 REST 端点，回执车道 in invoice_receipt.py）",
     "unissued_invoices": "引擎层查询（无 REST 端点，回执车道 in invoice_receipt.py）",
     "invoice_receipt_reconciliation": "引擎层查询（无 REST 端点，回执车道 in invoice_receipt.py）",
