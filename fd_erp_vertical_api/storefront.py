@@ -52,10 +52,56 @@ from .errors import ApiError, adapt_exception
 from .media import TYPE_BY_EXT, MediaStore, _sniff
 from . import notify, tracking
 
-#: 下单幂等：进程内表（单副本）。存整份成功响应，同键重放直接回放——真实去重
+#: 下单幂等：data_dir 下的持久档，存整份成功响应，同键重放直接回放——真实去重
 #: 在编排层用订单号，这里只挡「客户端超时重试」这一类重复提交。
-#: shortcut: 多副本时各进程各一份，须换共享存储或让网关做幂等。
+#: 键 (tenant, idempotency_key)；原子写 .tmp + os.replace，与 stock 的 released 台账同构。
+#: 落盘是为了重启后仍认得同一个键（进程内 dict 重启即忘 ⇒ 同键会再下一单）。
+#: shortcut: 多副本时各节点各一份文件，跨副本去重仍需共享存储或网关幂等；本档只修「重启丢键」。
 _ORDER_IDEMPOTENCY: dict[str, dict[str, Any]] = {}
+_IDEMPOTENCY_LOCK = __import__("threading").Lock()
+
+
+#: 当前服务的租户/数据目录，由 register_storefront_face 绑定（模块级存折需要它）。
+_IDEMPOTENCY_BOUND: tuple[str, str] | None = None
+
+
+def _idempotency_path() -> Path | None:
+    if _IDEMPOTENCY_BOUND is None:
+        return None
+    tenant_id, data_dir = _IDEMPOTENCY_BOUND
+    return Path(data_dir) / f"order-idempotency-{tenant_id}.json"
+
+
+def _bind_idempotency(tenant_id: str, data_dir: str) -> None:
+    """绑定本进程的租户与 data_dir，并从盘上载回已记的键（重启后续用）。"""
+    global _IDEMPOTENCY_BOUND
+    _IDEMPOTENCY_BOUND = (tenant_id, data_dir)
+    path = _idempotency_path()
+    if path is None:
+        return
+    with _IDEMPOTENCY_LOCK:
+        try:
+            body = json.loads(path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, OSError, json.JSONDecodeError):
+            return
+        for key, resp in (body.get("entries") or {}).items():
+            if isinstance(resp, dict):
+                _ORDER_IDEMPOTENCY[str(key)] = resp
+
+
+def _remember_idempotency(key: str, resp: dict[str, Any]) -> None:
+    import os as _os
+    with _IDEMPOTENCY_LOCK:
+        _ORDER_IDEMPOTENCY[key] = resp
+        path = _idempotency_path()
+        if path is None:
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = Path(str(path) + ".tmp")
+        tmp.write_text(json.dumps({"tenant_id": _IDEMPOTENCY_BOUND[0],
+                                   "entries": _ORDER_IDEMPOTENCY},
+                                  ensure_ascii=False) + "\n", encoding="utf-8")
+        _os.replace(tmp, path)
 
 #: ACP 购物车（change acp-carts）：进程内、每租户一份，无状态机（规范：cart 只有存在/404）。
 #: shortcut: 重启即失；ACP cart 明确不是订单，转换到 checkout 在规范里也是推迟项。
@@ -288,6 +334,31 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             stock.release({str(k): int(v) for k, v in stored.items()})
         released.add(order_ref)     # 未预占（未跟踪）也标记，重试不再处理
         _save_released(released)
+
+    def _order_stock_reservation(d: Drivers, order_ref: str) -> dict[str, int]:
+        """读订单当前记着的库存预占（cancel/改行回滚都按它还）。"""
+        try:
+            ev = d.orders._latest(order_ref)
+        except TemplateError:
+            return {}
+        payload = ev.get("payload") or {}
+        stored = payload.get("stock_reservation")
+        if not isinstance(stored, dict) or not stored:
+            for e in reversed(d.orders._events()):
+                p2 = e.get("payload") or {}
+                if e.get("ref") == order_ref and e.get("record") == "order" \
+                        and isinstance(p2.get("stock_reservation"), dict) \
+                        and p2.get("stock_reservation"):
+                    stored = p2["stock_reservation"]
+                    break
+        return {str(k): int(v) for k, v in (stored or {}).items()}
+
+    def _unmark_released(order_ref: str) -> None:
+        """撤掉 released 标记（改行回滚后订单重新持有预占，取消时仍应回补）。"""
+        released = _load_released()
+        if order_ref in released:
+            released.discard(order_ref)
+            _save_released(released)
 
     def _sales_by_product(d: Drivers, days: int = 30) -> dict[str, dict[str, Any]]:
         """近 days 天销量/金额（从订单事件聚合；取消单不计）。"""
@@ -616,7 +687,7 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                   "stock_status": out.get("stock_status", "unverified"),
                   "lines": out["priced_lines"]}
         if idem:
-            _ORDER_IDEMPOTENCY[idem] = result
+            _remember_idempotency(idem, result)
         session = str(body.get("session") or "").strip()
         if session:
             try:
@@ -831,7 +902,9 @@ def register_storefront_face(app: FastAPI, settings: Settings,
         rows = [{
             "order_ref": ref,
             "status": ev.get("status"),
-            "ordered_at": (full.get(ref) or ev.get("payload") or {}).get("day"),
+            # 优先真实下单时刻（含时分秒）；存量单无此字段时回落 day（关单侧据此降级）。
+            "ordered_at": ((full.get(ref) or ev.get("payload") or {}).get("ordered_at")
+                           or (full.get(ref) or ev.get("payload") or {}).get("day")),
             "amount_total": (full.get(ref) or ev.get("payload") or {}).get("amount_total"),
             "currency": (full.get(ref) or ev.get("payload") or {}).get("currency"),
             "payment_state": _payment_state(paid_sum.get(ref, 0.0),
@@ -1373,7 +1446,8 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             day = str(p2.get("day") or "")
             if day and day < cutoff:
                 continue
-            out.append({"order_ref": ref, "ordered_at": day,
+            out.append({"order_ref": ref,
+                        "ordered_at": (p2.get("ordered_at") or day),
                         "status": "cancelled" if ref in cancelled else latest_status.get(ref),
                         "payment_state": _payment_state(paid_sum.get(ref, 0.0),
                                                         p2.get("amount_total")),
@@ -1744,7 +1818,7 @@ def register_storefront_face(app: FastAPI, settings: Settings,
             _ACP_CARTS.pop((tenant, cart_id), None)   # 篮已转单，按规范无状态机
             _save_carts()
         if idem:
-            _ORDER_IDEMPOTENCY["acp:" + idem] = view
+            _remember_idempotency("acp:" + idem, view)
         return view
 
     @app.post("/shop/{tenant}/acp/checkout_sessions", status_code=201)
@@ -1770,12 +1844,33 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                  for it in items if isinstance(it, dict)]
         buyer = body.get("buyer") or {}
         ship = {k: buyer.get(k) for k in ("name", "phone", "address") if buyer.get(k)}
+        # 改行必须动库存：先记住旧预占，释放后按新行重预占，新预占随 amend 落到
+        # 订单上。新预占失败时把旧预占还回去、恢复 released 标记，保证原单原状——
+        # 绝不半落（旧行没预占、新行也没预占）。
+        old_reservation = _order_stock_reservation(d, session_id)
+        _release_order_stock(d, session_id)
+        try:
+            reservation = _reserve_stock(
+                d, [(ln["product_code"], ln["qty"], "") for ln in lines])
+        except TemplateError as exc:
+            # 回滚：把旧预占还回去，并撤掉 released 标记（否则后续取消不再回补）。
+            if old_reservation:
+                stock.reserve([{"product_code": k, "qty": n}
+                               for k, n in old_reservation.items()])
+            _unmark_released(session_id)
+            raise adapt_exception(exc) from exc
         try:
             d.orders.amend_prepaid_order(
                 session_id, lines, _today(), channel=settings.retail_channel,
-                ship_to=ship or None, requested_by="acp")
+                ship_to=ship or None, requested_by="acp",
+                stock_reservation=reservation["reserved"])
         except TemplateError as exc:
+            stock.release(reservation["reserved"])   # amend 失败回滚新预占
+            _unmark_released(session_id)
             raise adapt_exception(exc) from exc
+        # amend 成功：订单现在持有新预占，撤掉 released 标记，否则之后取消
+        # 会因「已释放」跳过回补，把新预占永久漏掉。
+        _unmark_released(session_id)
         return ok_shell(_acp_session(d, session_id))
 
     @app.post("/shop/{tenant}/acp/checkout_sessions/{session_id}/complete")
@@ -2114,6 +2209,15 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                 recorded_by=str(body.get("recordedBy") or "merchant"))
         except TemplateError as exc:
             raise adapt_exception(exc) from exc
+        # 四事件通知的第四件（退款）：与受理/到账/发货同构，SMTP 未配或无邮箱则
+        # 静默跳过（notify.send_async 内部处理），退款本身已成功，不因发信失败回滚。
+        _to = _order_email(d, order_ref)
+        if _to:
+            notify.send_async(
+                settings, _to, f"退款已登记 {order_ref}",
+                f"您的订单 {order_ref} 的退款 {out.get('amount')} "
+                f"{out.get('currency') or settings.base_currency} 已由商家登记，"
+                "到账时间以银行/支付渠道为准。")
         return ok_shell(out)
 
     # 商家自有 PayPal（paypal.create_order / capture_order，经连接器运行时）：
@@ -2144,6 +2248,7 @@ def register_storefront_face(app: FastAPI, settings: Settings,
                                   ensure_ascii=False) + "\n", encoding="utf-8")
         _os.replace(tmp, path)
 
+    _bind_idempotency(settings.tenant_id, settings.data_dir)
     _load_paypal_bindings()
 
     def _paypal_checkout():

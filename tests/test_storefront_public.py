@@ -627,6 +627,38 @@ def _stock_of(client, code):
     return client.get(f"/shop/{TENANT}/merchant/stock", headers=MERCHANT_H).json()["data"]["stock"].get(code)
 
 
+def test_acp_amend_rereverses_stock_and_refuses_shortage(shop):
+    """ACP 改行必须动库存（change fix-storefront-transaction-consistency §1）。
+
+    旧实现只 amend 不预占：改大→超卖（库存不动却多了货）；这里证新实现：
+    - 买 3（库存 5→2），改买 5 → 报缺货，库存仍 2，订单仍 3 件；
+    - 改买 1 → 释放原 3、按 1 重预占，库存 = 初始 − 1 = 4。
+    """
+    client, *_ = shop
+    client.put(f"/shop/{TENANT}/merchant/stock",
+               json={"items": [{"code": "SKU-001", "qty": 5}]}, headers=MERCHANT_H)
+    made = client.post(f"/shop/{TENANT}/acp/checkout_sessions",
+                       json={"line_items": [{"item_id": "SKU-001", "quantity": 3}],
+                             "buyer": {"name": "甲", "phone": "13800000001"}})
+    assert made.status_code == 201, made.text
+    ref = made.json()["data"]["id"]
+    assert _stock_of(client, "SKU-001") == 2
+
+    # 改买 5：库存只剩 2（+本次已占 3），新预占要 5 → 缺货，原单原状
+    over = client.post(f"/shop/{TENANT}/acp/checkout_sessions/{ref}",
+                       json={"line_items": [{"item_id": "SKU-001", "quantity": 5}]})
+    assert over.status_code >= 400, over.text
+    assert _stock_of(client, "SKU-001") == 2, "缺货时库存不得被改行吃掉"
+    still = client.get(f"/shop/{TENANT}/acp/checkout_sessions/{ref}").json()["data"]
+    assert still["line_items"][0]["quantity"] == 3, still
+
+    # 改买 1：释放原 3、按 1 重占 → 库存 = 5 − 1 = 4
+    ok = client.post(f"/shop/{TENANT}/acp/checkout_sessions/{ref}",
+                     json={"line_items": [{"item_id": "SKU-001", "quantity": 1}]})
+    assert ok.status_code == 200, ok.text
+    assert _stock_of(client, "SKU-001") == 4, "改小应按新量重预占"
+
+
 def test_acp_reserves_and_releases_stock(shop):
     client, *_ = shop
     client.put(f"/shop/{TENANT}/merchant/stock",
@@ -844,6 +876,53 @@ def test_acp_update_session_reprices(shop):
     again = client.post(f"/shop/{TENANT}/acp/checkout_sessions/{sid}",
                         json={"line_items": [{"item_id": "SKU-001", "quantity": 1}]})
     assert again.status_code == 409
+
+
+def test_refund_sends_notification(shop, monkeypatch):
+    """§5 退款是第四件通知：record_refund 成功后给买家发信；缺 SMTP/邮箱则静默。"""
+    import fd_erp_vertical_api.notify as notify
+    sent: list[tuple] = []
+    monkeypatch.setattr(notify, "send_async",
+                        lambda st, to, subj, body: sent.append((to, subj, body)))
+    client, *_ = shop
+    made = client.post(f"/shop/{TENANT}/acp/checkout_sessions",
+                       json={"line_items": [{"item_id": "SKU-001", "quantity": 1}],
+                             "buyer": {"name": "退款", "phone": "13800000042"}})
+    sid = made.json()["data"]["id"]
+    amount = made.json()["data"]["totals"][-1]["amount"] / 100
+    client.post(f"/shop/{TENANT}/merchant/orders/{sid}/payment",
+                json={"amount": str(amount), "proofRef": "b-1"}, headers=MERCHANT_H)
+    ok = client.post(f"/shop/{TENANT}/merchant/orders/{sid}/refund",
+                     json={"amount": "5", "proofRef": "rf-2",
+                           "idempotencyKey": "rf-2"}, headers=MERCHANT_H)
+    assert ok.status_code == 200, ok.text
+    assert any("退款" in c[1] for c in sent), f"退款未发通知：{sent}"
+
+
+def test_idempotency_survives_app_rebuild(shop, tmp_path, dsn):
+    """§2 重启不丢幂等键：同一 api_base 重建 app 后同键仍回放首单。"""
+    import dataclasses
+    from fastapi.testclient import TestClient
+    from fd_erp_vertical_api.app import create_app
+    from fd_erp_vertical_api.cart import CartStore
+    from fd_erp_vertical_api.kernel_client import InProcessKernelClient
+    from tests.conftest import _make_settings
+
+    client, *_ = shop
+    h = {"Idempotency-Key": "restart-key"}
+    body = {"lines": [{"productId": "SKU-B", "qty": 1}], "shipTo": SHIP}
+    first = client.post(f"/shop/{TENANT}/orders", json=body, headers=h).json()["data"]
+
+    base = dataclasses.replace(
+        _make_settings(tmp_path, dsn), retail_channel="retail-online",
+        merchant_token="e2e-merchant-token",
+        storefront_settlement="offline_transfer",
+        storefront_payee="示例银行 6222-e2e")
+    rebuilt = TestClient(create_app(base, InProcessKernelClient(base),
+                                    cart_store=CartStore()))
+    again = rebuilt.post(f"/shop/{TENANT}/orders", json=body, headers=h).json()["data"]
+    assert again["order_ref"] == first["order_ref"], "重建后同键应回放首单，不应新建"
+    assert again.get("duplicate") is True
 
 
 def test_refund_fact_route(shop):
