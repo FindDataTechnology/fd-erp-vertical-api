@@ -307,4 +307,10 @@ SE 归属靠客户档 `sales_rep` = 会话邮箱。
   均如实 501（planned_lane 见端点覆盖表）；
 - 运单轨迹/电子回单：DemoLogisticsAdapter（合成 read 面），真实承运商回流随
   连接器 onboarding；
+- 连接器接通与 BYOK：模板声明的 OTA/PMS/支付/承运/WMS/供应商门户连接器当前多为
+  `not_connected`、live `unmeasured`（见 `fd-erp-vertical-templates/connector-status.json`）。
+  live 面以实测为准，按店/按渠道注入 `ERP_BYOK_*` 并经一次真实读取记证据后才计 ready；
+  开通步骤见 `fd-erp-vertical-templates/docs/connector-onboarding-{hotel-chain,restaurant-chain,supply-chain}.md`，
+  部署前置检查 `python3 -m fd_erp_vertical_templates.readiness <template>` 会如实列出
+  NOT_WIRED 缺口（不因 `optional` 豁免）；
 - WS 事件面与 paas P1 UE/SE/SP/CP 逐页实施随编排层联调（tasks 6.5 注记）。
