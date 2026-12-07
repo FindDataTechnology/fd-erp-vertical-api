@@ -26,6 +26,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 
 OK, BROKEN, UNCONFIGURED, UNREACHABLE = 0, 1, 2, 3
 
@@ -74,7 +75,10 @@ def main(argv: list[str] | None = None) -> int:
 
     dir_base = a.directory.rstrip("/")
     api_base = a.api.rstrip("/")
-    H = {"X-ERP-Tenant": a.tenant}
+    # ERP 按「同一买方未关闭询价单 ≤ 20」计数，且报价成交也不关闭询价单——探针每轮
+    # 各开一条，固定 buyer 20 轮后必撞上限 400（2026-12-06 定时读者实锤）。每轮独立 buyer。
+    H = {"X-ERP-Tenant": a.tenant,
+         "X-ERP-Trade-Buyer": f"chain-probe-{uuid.uuid4().hex[:8]}"}
 
     # ---- 1) 发现 ----
     s = Step("1 discover")
@@ -162,6 +166,7 @@ def main(argv: list[str] | None = None) -> int:
            "quote_ref": data["quote_ref"], "payment_state": data["payment_state"]})
 
     print(json.dumps({"ok": True, "tenant": tenant, "product": product,
+                      "buyer": H["X-ERP-Trade-Buyer"],
                       "list_price": list_price, "quoted_price": quoted,
                       "order_ref": data["order_ref"],
                       "amount_total": data["amount_total"]},
