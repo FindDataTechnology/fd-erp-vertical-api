@@ -36,6 +36,7 @@ from .faces import (register_cp_face, register_fi_face, register_se_face,
 from .kernel_client import build_kernel_client, ensure_kernel_proxy
 from .logs import access_log_middleware
 from .observability import instrument_middleware
+from .solution_ops import collect_ecommerce_ops, collect_erp_ops
 from .pagesets import PagesetAuth, load_pageset_auth, require_grant
 from .agriculture_face import register_agriculture_face
 from .hotel_face import register_hotel_face
@@ -49,6 +50,8 @@ TENANT_HEADER = "X-ERP-Tenant"
 CUSTOMER_HEADER = "X-ERP-Customer"
 # 探针路径：不走租户闸（见 tenant_gate 注释）
 HEALTH_PATHS = ("/health", "/healthz")
+#: FACET 领域解决方案匿名只读 ops 上游（erp / ecommerce）；无租户头、无业务写。
+OPS_PATHS = ("/api/solution/erp/ops", "/api/solution/ecommerce/ops")
 #: 店面公开读面：匿名可读，故不走 `X-ERP-Tenant` 头闸（匿名访客不持任何头）。
 #: 这是**显式登记**的例外清单，不是前缀白名单：每条路径带理由，新增公开路由必须
 #: 在此登记（change: establish-ai-native-ecommerce-stack 0.3/0.4）。
@@ -288,6 +291,7 @@ def create_app(settings: Settings, kernel=None, *,
             # 身份（没有 X-ERP-Tenant），若一并过租户闸，Pod 永远不会 Ready。
             # 该端点只回服务名与承载形态，不碰任何业务数据、不泄露租户标识。
             if (request.url.path in HEALTH_PATHS
+                    or request.url.path in OPS_PATHS
                     or request.url.path == METRICS_PATH
                     or request.url.path == ACP_DISCOVERY_PATH):
                 return await call_next(request)
@@ -359,6 +363,25 @@ def create_app(settings: Settings, kernel=None, *,
         """
         return {"ok": True, "service": "fd-erp-vertical-api",
                 "kernel_transport": settings.kernel_transport}
+
+    def _ops_response(fn) -> JSONResponse:
+        try:
+            return JSONResponse(fn(settings))
+        except Exception as exc:  # noqa: BLE001 - anonymous boundary: class name only
+            return JSONResponse(
+                status_code=503,
+                content={"error": "solution-ops unavailable", "reason": type(exc).__name__},
+            )
+
+    @app.get("/api/solution/erp/ops", include_in_schema=False)
+    async def solution_erp_ops():
+        """FACET ``erp`` 领域 solution-ops 上游（匿名、脱敏、只读）。"""
+        return _ops_response(collect_erp_ops)
+
+    @app.get("/api/solution/ecommerce/ops", include_in_schema=False)
+    async def solution_ecommerce_ops():
+        """FACET ``ecommerce`` 领域 solution-ops 上游（匿名、脱敏、只读）。"""
+        return _ops_response(collect_ecommerce_ops)
 
     @app.get("/.well-known/acp.json", include_in_schema=False)
     async def acp_discovery():
